@@ -38,7 +38,11 @@ sard <- read_csv(paste0(dir, '/data/SARD_Mar2021_14C.csv')) |>
   rename(labnr = `Lab ID`, c14age = Date, c14std = Uncertainty,
          Industry = `Archaeological Sub-chronology`) |>
   mutate(c14age = as.numeric(c14age),
-         c14std = as.numeric(c14std))
+         c14std = as.numeric(c14std),
+         
+         Industry = ifelse(Industry == 'ELSA/transitional', 'ELSA', Industry),
+         
+         Industry = ifelse(Industry == 'Ceramic LSA', 'Final LSA', Industry))
 
 df <- rbind(df_elsa, df_oak, df_rob) |>
   rename(labnr = Sample, c14age = `Age (BP)`, c14std = 'Error') |>
@@ -114,7 +118,6 @@ write_csv(df_ole, 'c14age.csv')
 
 ```{r}
 beginning_dates <- df_ole %>%
-  filter(Industry %in% c('ELSA', 'Robberg', 'Oakhurst')) %>%
   group_by(Industry) %>%
   slice_max(
       median_calBP,
@@ -127,7 +130,6 @@ beginning_dates <- df_ole %>%
 
 
 ending_dates <- df_ole %>%
-  filter(Industry %in% c('ELSA', 'Robberg', 'Oakhurst')) %>%
   group_by(Industry) %>%
   slice_min(
       median_calBP,
@@ -143,6 +145,103 @@ boundary_dates <- rbind(beginning_dates, ending_dates)
 # OLE script
 
 ```{r}
+## Function to perform OLE calculations:
+## custom_OLE_fun is based one the OLE.fun of the sExtinct package but designed as one-tailed test, 
+## with CIupper as the upper bound of the model's 1-α confidence interval and α = 0.05. 
+custom_OLE_fun <- function(dd, alpha) {
+  dd <- subset(dd, dd[, 2] > 0)
+  sights <- rev(sort(dd[, 1]))
+  k <- length(sights)
+  v <- (1 / (k - 1)) * sum(log((sights[1] - sights[k]) / (sights[1] - sights[2:(k - 1)])))
+  e <- matrix(rep(1, k), ncol = 1)
+  SU <- (-log(alpha) / length(sights))^-v  
+  myfun <- function(i, j, v) {
+    (gamma(2 * v + i) * gamma(v + j)) / (gamma(v + i) * gamma(j))
+  }
+  lambda <- outer(1:k, 1:k, myfun, v = v)
+  lambda <- ifelse(lower.tri(lambda), lambda, t(lambda))
+  a <- as.vector(solve(t(e) %*% solve(lambda) %*% e)) * solve(lambda) %*% e
+  upperCI <- max(sights) + ((max(sights) - min(sights)) / (SU - 1))  
+  extest <- sum(t(a) %*% sights)
+  res <- data.frame(Estimate = extest, upperCI = upperCI)  
+  return(res)
+}
+
+
+## Function to estimate the extinction time (end of an industry) from resampling:
+## A resampling procedure (n = 10,000 iterations) is incorporated within the function to account for dating uncertainty by drawing random samples 
+## from a normal distribution defined by the mean age and standard deviation of each dated context.
+T_extinction <- function(x) 
+{
+  Output_TE <- data.frame("Estimate" = c(NA),
+                          "upperCI" = c(NA))
+  set.seed(123)
+  for(i in 1:10000) {                                          
+    n <- 1
+    func1 <- function(x) rnorm(n, mean = x[1], sd = x[2])
+    df<-apply(Dataset[,2:3], 1, FUN = func1)
+    df<-as.data.frame(df)
+    df <- df[with(df, order(-df)), ]
+    df<-as.data.frame(df * -1)
+    names(df)[names(df) == "df"] <- "years"
+    df$sightings<-1
+    OLE<-custom_OLE_fun(df, alpha=0.05)
+    Output_TE[nrow(Output_TE) + 1,] <- c(OLE$Estimate, OLE$upperCI)
+    
+  }
+  
+  print(mean(Output_TE$Estimate, na.rm=TRUE))
+  print(mean(Output_TE$upperCI, na.rm=TRUE))
+  
+  Output_TE <-na.omit(Output_TE)
+  Output_TE$Cul <- "x"
+  
+  Output_TE$Estimate<- Output_TE$Estimate * -1
+  
+  Output_TE <- as.data.table(Output_TE)
+  write.csv(Output_TE, file = "Results.csv", sep = ",")
+  Output_TE
+}
+
+
+## Function to estimate the origin time (start of an industry) from resampling:
+## A resampling procedure (n = 10,000 iterations) is incorporated within the function to account for dating uncertainty by drawing random samples 
+## from a normal distribution defined by the mean age and standard deviation of each dated context.
+T_origin <- function(x) 
+{
+  Output_O <- data.frame("Estimate" = c(NA),
+                         "upperCI" = c(NA))
+  
+  set.seed(123)
+  for(i in 1:10000) {                                          
+    n <- 1
+    func1 <- function(x) rnorm(n, mean = x[1], sd = x[2])
+    df<-apply(Dataset[,2:3], 1, FUN = func1)
+    df<-as.data.frame(df)
+    df <- df[with(df, order(-df)), ]
+    df<-as.data.frame(df)
+    names(df)[names(df) == "df"] <- "years"
+    df$sightings<-1
+    OLE<-custom_OLE_fun(df, alpha=0.05)
+    Output_O[nrow(Output_O) + 1,] <- c(OLE$Estimate, OLE$upperCI)
+    
+  }
+  
+  print(mean(Output_O$Estimate, na.rm=TRUE))
+  print(mean(Output_O$upperCI, na.rm=TRUE))
+  
+  Output_O <-na.omit(Output_O)
+  Output_O$Cul <- "x"
+  
+  Output_O <- as.data.table(Output_O)
+  write.csv(Output_O, file = "Results.csv", sep = ",")
+  Output_O
+}
+```
+
+## ELSA
+
+```{r}
 
 test_df <- read_csv(paste0(dir, '/data/OLE_dataset.csv'))
 
@@ -151,6 +250,8 @@ test_df <- read_csv(paste0(dir, '/data/OLE_dataset.csv'))
 ## Extract the ELSA End subset from the main dataset:
 Dataset<- subset(test_df, Culture=="ELSA" & Phase=="End")
 
+
+Dataset<- subset(boundary_dates, Culture=="ELSA" & Phase=="End")
 
 ## Prepare Dataset for OLE and compute Central Range Estimates:
 CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
@@ -165,7 +266,285 @@ custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
 tmp <- T_extinction()
 
 tmp |>
-  summarise(median = median(Estimate))
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025))
+
+
+Dataset<- subset(boundary_dates, Culture=="ELSA" & Phase=="Start")
+
+## Prepare Dataset for OLE and compute Central Range Estimates:
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_origin()
+
+tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025))
+```
+
+## Robberg
+
+```{r}
+Dataset<- subset(boundary_dates, Culture=="Robberg" & Phase=="End")
+
+## Prepare Dataset for OLE and compute Central Range Estimates:
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_extinction()
+
+tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025))
+
+Dataset<- subset(boundary_dates, Culture=="Robberg" & Phase=="Start")
+
+## Prepare Dataset for OLE and compute Central Range Estimates:
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_origin()
+
+tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025))
+```
+
+## Oakhurst
+
+```{r}
+Dataset<- subset(boundary_dates, Culture=="Oakhurst" & Phase=="End")
+
+## Prepare Dataset for OLE and compute Central Range Estimates:
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_extinction()
+
+tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025))
+
+Dataset<- subset(boundary_dates, Culture=="Oakhurst" & Phase=="Start")
+
+## Prepare Dataset for OLE and compute Central Range Estimates:
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_origin()
+
+tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025))
+```
+
+## Wilton
+
+```{r}
+Dataset<- subset(boundary_dates, Culture=="Wilton" & Phase=="End")
+
+## Prepare Dataset for OLE and compute Central Range Estimates:
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_extinction()
+
+tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025))
+
+
+Dataset<- subset(boundary_dates, Culture=="Wilton" & Phase=="Start")
+
+## Prepare Dataset for OLE and compute Central Range Estimates:
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_origin()
+
+tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025))
+```
+
+## Final LSA
+
+```{r}
+Dataset<- subset(boundary_dates, Culture=="Final LSA" & Phase=="End")
+
+## Prepare Dataset for OLE and compute Central Range Estimates:
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_extinction()
+
+tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025))
+
+
+Dataset<- subset(boundary_dates, Culture=="Final LSA" & Phase=="Start")
+
+## Prepare Dataset for OLE and compute Central Range Estimates:
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_origin()
+
+tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025))
+```
+
+## Early Iron Age
+
+```{r}
+Dataset<- subset(boundary_dates, Culture=="Early Iron Age" & Phase=="End")
+
+## Prepare Dataset for OLE and compute Central Range Estimates:
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_extinction()
+
+tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025))
+
+
+Dataset<- subset(boundary_dates, Culture=="Early Iron Age" & Phase=="Start")
+
+## Prepare Dataset for OLE and compute Central Range Estimates:
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_origin()
+
+tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025))
+```
+
+## Late Iron Age
+
+```{r}
+Dataset<- subset(boundary_dates, Culture=="Later Iron Age" & Phase=="End")
+
+## Prepare Dataset for OLE and compute Central Range Estimates:
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_extinction()
+
+tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025))
+
+
+Dataset<- subset(boundary_dates, Culture=="Later Iron Age" & Phase=="Start")
+
+## Prepare Dataset for OLE and compute Central Range Estimates:
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_origin()
+
+tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025))
 ```
 
 ```{r}
