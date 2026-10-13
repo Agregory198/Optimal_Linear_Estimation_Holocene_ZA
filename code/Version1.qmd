@@ -15,6 +15,8 @@ library(tidyverse)
 library(tidybayes)
 
 library(brms)
+
+library(rcarbon)
 ```
 
 ```{r}
@@ -22,30 +24,149 @@ library(brms)
 dir <- here::here()
 # Import data and combine datasets
 
-df_elsa <- read_csv(paste0(dir, '/data/Svenja_ELSA_Dates.csv'))
-df_oak <- read_csv(paste0(dir, '/data/Svenja_Oakhurst_Dates.csv'))
-df_rob <- read_csv(paste0(dir, '/data/Svenja_Robberg_Dates.csv'))
+df_elsa <- read_csv(paste0(dir, '/data/Svenja_ELSA_Dates.csv')) |>
+  mutate(Industry = 'ELSA')
+df_oak <- read_csv(paste0(dir, '/data/Svenja_Oakhurst_Dates.csv')) |>
+  mutate(Industry = 'Oakhurst')
+df_rob <- read_csv(paste0(dir, '/data/Svenja_Robberg_Dates.csv')) |>
+  mutate(Industry = 'Robberg')
 
 sard <- read_csv(paste0(dir, '/data/SARD_Mar2021_14C.csv')) |>
-  select(Site, `Lab ID`, RFZ, `Material dated`, Date, Uncertainty) |>
-  rename(Sample = `Lab ID`) |>
-  mutate(Date = as.numeric(Date),
-         Uncertainty = as.numeric(Uncertainty))
+  filter(Species != "Homo sapiens" | is.na(Species)) |>
+  select(Site, `Lab ID`, RFZ, `Material dated`, Date, Uncertainty,
+         `Archaeological Sub-chronology`) |>
+  rename(labnr = `Lab ID`, c14age = Date, c14std = Uncertainty,
+         Industry = `Archaeological Sub-chronology`) |>
+  mutate(c14age = as.numeric(c14age),
+         c14std = as.numeric(c14std))
 
 df <- rbind(df_elsa, df_oak, df_rob) |>
-  rename('Date' = `Age (BP)`, 'Uncertainty' = 'Error') |>
+  rename(labnr = Sample, c14age = `Age (BP)`, c14std = 'Error') |>
   filter(!is.na(Site)) |>
-  select(Site, Sample, Date, Uncertainty) |>
-  full_join(sard)
+  select(Site, labnr, c14age, c14std, Industry) |>
+  full_join(sard, relationship = 'many-to-many') |>
+  distinct(labnr, .keep_all = TRUE) |>
+  filter(c14age > 500, c14age < 30000)
 
 
+```
+
+# Calibrate radiocarbon data
+
+```{r}
+# filter by terrestrial material and apply the terrestrial calibration curve
+za_terr <- df |>
+  filter(!`Material dated` %in% c('Marine shell', 'marine shell',
+                          'marine other', 'iron')) |>
+  drop_na(c14age, c14std)
+
+za_terr_cal <- rcarbon::calibrate(za_terr$c14age , za_terr$c14std,
+                                  calCurves = 'shcal20',
+                                  ids = za_terr$labnr)
+
+terr_bins <- binPrep(za_terr$Site, ages = za_terr_cal, h = 250)
+
+# filter by marine material and apply marien curve and offset
+za_marine <- df |>
+  filter(`Material dated` %in% c('Marine shell', 'marine shell',
+                         'marine other')) |>
+  drop_na(c14age, c14std)
+
+za_marine_cal <- rcarbon::calibrate(za_marine$c14age, 
+                                    za_marine$c14std,
+                                    calCurves = rep('marine20',
+                                                    length(za_marine$labnr)),
+                                    resOffset = rep(146, length(za_marine$labnr)),
+                                    resErrors = rep(85, length(za_marine$labnr)),
+                                    ids = za_marine$labnr)
+
+marine_bins <- binPrep(za_marine$Site, ages = za_marine_cal, h = 250)
+
+# combine data
+df_cal <- rcarbon::combine(za_terr_cal, za_marine_cal) |> 
+  as_tibble() |>
+  unnest(grids)
 ```
 
 ```{r}
+df_ole <- tibble(
+  labnr = df_cal$metadata$DateID,
+  calBP = df_cal$calBP,
+  PrDens = df_cal$PrDens
+) |>
+  group_by(labnr) |>
+  summarize(
+    median_calBP = median(calBP),
+    sd_calBP = sd(calBP)
+  ) |>
 
+  right_join(
+    df, by = 'labnr'
+  ) |>
+  filter(
+    !is.na(Industry)
+  ) 
+
+
+# Exdport the separate radiocxarbon dates for Oxcal Input
+write_csv(df_ole, 'c14age.csv')
+```
+
+```{r}
+beginning_dates <- df_ole %>%
+  filter(Industry %in% c('ELSA', 'Robberg', 'Oakhurst')) %>%
+  group_by(Industry) %>%
+  slice_max(
+      median_calBP,
+      n = 10,
+      with_ties = FALSE
+    ) |>
+  mutate(Phase = 'Start') |>
+  rename(Culture = Industry, calAgeBP = median_calBP)
+
+
+
+ending_dates <- df_ole %>%
+  filter(Industry %in% c('ELSA', 'Robberg', 'Oakhurst')) %>%
+  group_by(Industry) %>%
+  slice_min(
+      median_calBP,
+      n = 10,
+      with_ties = FALSE
+    ) |>
+  mutate(Phase = 'End') |>
+  rename(Culture = Industry, calAgeBP = median_calBP)
+
+boundary_dates <- rbind(beginning_dates, ending_dates)
 ```
 
 # OLE script
+
+```{r}
+
+test_df <- read_csv(paste0(dir, '/data/OLE_dataset.csv'))
+
+## END OF THE ELSA
+
+## Extract the ELSA End subset from the main dataset:
+Dataset<- subset(test_df, Culture=="ELSA" & Phase=="End")
+
+
+## Prepare Dataset for OLE and compute Central Range Estimates:
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_extinction()
+
+tmp |>
+  summarise(median = median(Estimate))
+```
 
 ```{r}
 ## =========================================================================
@@ -84,19 +205,7 @@ df <- rbind(df_elsa, df_oak, df_rob) |>
 ## Journal of Archaeological Science, 135, 105479.
 
 
-## 1) INSTALLING AND LOADING THE REQUIRED PACKAGES:
-install.packages("ggplot2")
-install.packages("scales")
-install.packages("data.table")
 
-
-library(ggplot2)
-library(scales)
-library(data.table)
-
-
-## Set working directory (replace "..." with the path to the project folder):
-setwd("C:/...")
 
 
 ## 2) DEFINING THE FUNCTIONS REQUIRED TO PERFORM THE OLE MODELS WITH A RESAMPLING PROCEDURE:
