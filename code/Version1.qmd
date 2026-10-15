@@ -17,7 +17,87 @@ library(tidybayes)
 library(brms)
 
 library(rcarbon)
+
+library(geodata)
+library(terra)
+library(sf)
 ```
+
+# Rainfall Zones
+
+```{r}
+# 1. Download monthly precipitation data for South Africa (ISO code: ZAF)
+# This returns a SpatRaster with 12 layers (January = 1, ..., December = 12)
+global_clim <- geodata::worldclim_global(
+  var = "prec", 
+  res = 10, 
+  path = "data/"
+)
+
+southern_africa_extent <- terra::ext(10, 41, -35, -10)
+sa_precip <- terra::crop(global_clim, southern_africa_extent)
+
+# 2. Sum the rainfall for the distinct seasonal periods
+# Winter: April (4) to September (9)
+winter_months <- sa_precip[[4:9]]
+winter_total  <- sum(winter_months)
+
+# Summer: October (10) to March (3)
+# Note: WorldClim layers are stacked Jan-Dec, so we grab Oct-Dec and Jan-Mar
+summer_months <- sa_precip[[c(10, 11, 12, 1, 2, 3)]]
+summer_total  <- sum(summer_months)
+
+# Total Annual Precipitation (MAP)
+annual_total <- sum(sa_precip)
+
+# 3. Calculate the percentage of annual rainfall that occurs in Winter
+winter_pct <- (winter_total / annual_total) * 100
+
+
+# 4. Classify into Winter, Summer, and Year-Round Regimes
+# Standard climatological rule-of-thumb:
+# - Winter Zone: > 60% of rain falls in winter (Apr-Sep)
+# - Summer Zone: < 35% of rain falls in winter (meaning > 65% falls in summer)
+# - Year-Round Zone: Balanced distribution (between 35% and 60% winter rain)
+classify_matrix <- matrix(c(
+  0,  35, 1,   # Zone 1: Summer Rainfall Zone (SRZ)
+  35,  60, 2,   # Zone 2: Year-Round Rainfall Zone (YRZ)
+  60, 100, 3    # Zone 3: Winter Rainfall Zone (WRZ)
+), ncol = 3, byrow = TRUE)
+
+sa_zones_raster <- classify(winter_pct, classify_matrix, right = FALSE)
+names(sa_zones_raster) <- "Seasonality_Zone"
+
+# 5. Convert classified raster cells into clean Vector Polygon Boundaries
+sa_zones_poly <- as.polygons(sa_zones_raster, aggregate = TRUE)
+
+# 6. Convert to an sf object for mapping and attribute labeling
+sa_zones_sf <- st_as_sf(sa_zones_poly)
+
+
+# Apply descriptive factors
+sa_zones_sf$Zone_Name <- factor(sa_zones_sf$Seasonality_Zone,
+                                ordered = TRUE,
+                                levels = c(1, 2, 3),
+                                labels = c("S", 
+                                           "Y", 
+                                           "W"))
+
+# 7. Map the finalized zone boundaries
+ggplot(data = sa_zones_sf) +
+  geom_sf(aes(fill = Zone_Name), color = "white", size = 0.1) +
+  scale_fill_manual(values = c("#f39c12", "#2ecc71", "#3498db"), 
+                    name = "Rainfall Seasonality") +
+  theme_minimal() +
+  labs(title = "Calculated Rainfall Seasonality Zones of South Africa",
+       subtitle = "Generated dynamically via WorldClim monthly baselines",
+       caption = "Summer: Oct-Mar | Winter: Apr-Sep")
+
+# 8. Export the boundaries to your local GIS working folder
+st_write(sa_zones_sf, "SA_Seasonality_Zones.shp", delete_layer = TRUE)
+```
+
+# Load Data
 
 ```{r}
 # assign directory
@@ -34,7 +114,7 @@ df_rob <- read_csv(paste0(dir, '/data/Svenja_Robberg_Dates.csv')) |>
 sard <- read_csv(paste0(dir, '/data/SARD_Mar2021_14C.csv')) |>
   filter(Species != "Homo sapiens" | is.na(Species)) |>
   select(Site, `Lab ID`, RFZ, `Material dated`, Date, Uncertainty,
-         `Archaeological Sub-chronology`) |>
+         `Archaeological Sub-chronology`, DecdegS, DecdegE) |>
   rename(labnr = `Lab ID`, c14age = Date, c14std = Uncertainty,
          Industry = `Archaeological Sub-chronology`) |>
   mutate(c14age = as.numeric(c14age),
@@ -44,14 +124,110 @@ sard <- read_csv(paste0(dir, '/data/SARD_Mar2021_14C.csv')) |>
          
          Industry = ifelse(Industry == 'Ceramic LSA', 'Final LSA', Industry))
 
-df <- rbind(df_elsa, df_oak, df_rob) |>
-  rename(labnr = Sample, c14age = `Age (BP)`, c14std = 'Error') |>
-  filter(!is.na(Site)) |>
-  select(Site, labnr, c14age, c14std, Industry) |>
-  full_join(sard, relationship = 'many-to-many') |>
-  distinct(labnr, .keep_all = TRUE) |>
-  filter(c14age > 500, c14age < 30000)
 
+svenja <- rbind(df_elsa, df_oak, df_rob) %>%
+  filter(!is.na(Site)) %>%
+  rename(labnr = Sample, c14age = `Age (BP)`, c14std = 'Error')  %>%
+  mutate(Site = ifelse(str_detect(Site, 'Ntloana'), 'Ntloana Tšoana', Site),
+         Site = ifelse(Site == 'Heuningneskrans', 'Heuningsneskrans', Site),
+         Site = ifelse(Site == 'Bushman Rockshelter', 'Bushman Rock  Shelter',
+                       Site),
+         Site = ifelse(str_detect(Site, 'Canteen'), 'Canteen Kopje', Site),
+         Site = ifelse(Site == 'Grassridge Rockshelter', 'Grassridge', Site),
+         Site = ifelse(Site == 'Matjes River Rockshelter', 'Matjies River',
+                        Site),
+         Site = ifelse(Site == 'Siphiso Shelter', 'Siphiso', Site))
+```
+
+```{r}
+# 2. Convert the data frame into an sf spatial object
+# WGS84 (EPSG: 4326) is the standard projection for GPS coordinates
+sard_sf <- st_as_sf(sard %>% filter(!is.na(DecdegE)),
+                         coords = c("DecdegE", "DecdegS"), crs = 4326)
+
+# 3. Match projections
+# Your rainfall boundaries and points MUST be in the exact same projection
+sa_zones_sf <- st_transform(sa_zones_sf, crs = st_crs(sard_sf))
+
+# 4. Perform a Spatial Join
+# This assigns all attributes from 'sa_zones_sf' to the intersecting points
+points_with_zones_sf <- st_join(sard_sf, sa_zones_sf, join = st_intersects)
+
+# 5. (Optional) Convert back to a regular data frame if you don't need the geometry anymore
+final_df <- points_with_zones_sf %>%
+  mutate(
+    lon = st_coordinates(.)[,1],
+    lat = st_coordinates(.)[,2]
+  ) %>%
+  st_drop_geometry()
+
+#############################
+#############################
+# These sites are absent from SARD and do not have coordinates yet
+revised_coord <- 
+  tibble(
+    Site = c('Klipdrift Cave', 'Erfkroon', 'Malony\'s Kloof A',
+             'Ga-Mohana Hill North', 'Grootvloer',
+             'Mertenhof'), # closest to Klein Kliphuis
+    DecdegS = c(-34.451605, -28.868, -28.37409, -28.868, -29.984,
+                -22.9),
+    DecdegE = c(20.724303, 25.594, 24.16462, 25.594, 20.522,
+                18.9)
+  )
+
+
+revised_sf <- st_as_sf(revised_coord %>% filter(!is.na(DecdegE)),
+                    coords = c("DecdegE", "DecdegS"), crs = 4326)
+
+revised_zones_sf <- st_transform(sa_zones_sf, crs = st_crs(revised_sf))
+
+
+points_with_zones_sf <- st_join(revised_sf, revised_zones_sf, join = st_intersects)
+
+
+revised_df <- points_with_zones_sf %>%
+  mutate(
+    lon = st_coordinates(.)[,1],
+    lat = st_coordinates(.)[,2]
+  ) %>%
+  st_drop_geometry()
+```
+
+```{r}
+ggplot(data = sa_zones_sf) +
+  geom_sf(aes(fill = Zone_Name), color = "white", size = 0.1) +
+  scale_fill_manual(values = c("#f39c12", "#2ecc71", "#3498db"), 
+                    name = "Rainfall Seasonality") +
+  geom_sf(data = points_with_zones_sf) +
+  theme_minimal() +
+  labs(title = "Calculated Rainfall Seasonality Zones of South Africa",
+       subtitle = "Generated dynamically via WorldClim monthly baselines",
+       caption = "Summer: Oct-Mar | Winter: Apr-Sep")
+
+```
+
+```{r}
+
+df <- final_df %>%
+  full_join(svenja, relationship = 'many-to-many') %>%
+  filter(c14age > 500, c14age < 30000) %>%
+  distinct(labnr, .keep_all = TRUE) %>%
+  mutate(Zone_Name = as.character(Zone_Name),
+         Zone_Name = ifelse(is.na(Zone_Name), RFZ, Zone_Name),
+         Zone_Name = ifelse(Site == 'Canteen Kopje', 'S', Zone_Name), # from SARD
+         
+         # From the revised coordinates above
+         Zone_Name = ifelse(Site == 'Klipdrift Cave', 'Y', Zone_Name),
+         Zone_Name = ifelse(Site == 'Erfkroon', 'Y', Zone_Name),
+         Zone_Name = ifelse(Site == 'Malony\'s Kloof A', 'S', Zone_Name),
+         Zone_Name = ifelse(Site == 'Ga-Mohana Hill North', 'S', Zone_Name),
+         Zone_Name = ifelse(Site == 'Grootvloer', 'S', Zone_Name),
+         Zone_Name = ifelse(Site == 'Mertenhof', 'S', Zone_Name)
+         ) %>%
+  select(c(Site:Zone_Name), -Seasonality_Zone) %>%
+  group_by(Site) %>%
+  fill(Zone_Name, .direction = "downup") %>%
+  ungroup()
 
 ```
 
@@ -118,28 +294,88 @@ write_csv(df_ole, 'c14age.csv')
 
 ```{r}
 beginning_dates <- df_ole %>%
-  group_by(Industry) %>%
+  group_by(Industry, Zone_Name) %>%
   slice_max(
       median_calBP,
-      n = 10,
+      n = nrow(df),
       with_ties = FALSE
-    ) |>
-  mutate(Phase = 'Start') |>
+    ) %>%
+  mutate(Phase = 'Start') %>%
   rename(Culture = Industry, calAgeBP = median_calBP)
 
+elsa_beginning <- beginning_dates %>%
+  filter(Culture == 'ELSA') %>%
+  arrange(desc(calAgeBP)) %>%
+  distinct(Site, .keep_all = TRUE)
+
+robberg_beginning <- beginning_dates %>%
+  filter(Culture == 'Robberg') %>%
+  arrange(desc(calAgeBP)) %>%
+  distinct(Site, .keep_all = TRUE)
+
+oakhurst_beginning <- beginning_dates %>%
+  filter(Culture == 'Oakhurst') %>%
+  arrange(desc(calAgeBP)) %>%
+  distinct(Site, .keep_all = TRUE)
+  
+wilton_beginning <- beginning_dates %>%
+  filter(Culture == 'Wilton') %>%
+  arrange(desc(calAgeBP)) %>%
+  distinct(Site, .keep_all = TRUE)
+
+finalLSA_beginning <- beginning_dates %>%
+  filter(Culture == 'Final LSA') %>%
+  arrange(desc(calAgeBP)) %>%
+  distinct(Site, .keep_all = TRUE)
 
 
 ending_dates <- df_ole %>%
   group_by(Industry) %>%
   slice_min(
       median_calBP,
-      n = 10,
+      n = nrow(df),
       with_ties = FALSE
     ) |>
   mutate(Phase = 'End') |>
   rename(Culture = Industry, calAgeBP = median_calBP)
 
-boundary_dates <- rbind(beginning_dates, ending_dates)
+
+elsa_end <- ending_dates %>%
+  filter(Culture == 'ELSA') %>%
+  arrange(calAgeBP) %>%
+  distinct(Site, .keep_all = TRUE) 
+
+robberg_end <- ending_dates %>%
+  filter(Culture == 'Robberg') %>%
+  arrange(calAgeBP) %>%
+  distinct(Site, .keep_all = TRUE)
+
+oakhurst_end <- ending_dates %>%
+  filter(Culture == 'Oakhurst') %>%
+  arrange(calAgeBP) %>%
+  distinct(Site, .keep_all = TRUE) 
+
+wilton_end <- ending_dates %>%
+  filter(Culture == 'Wilton') %>%
+  arrange(calAgeBP) %>%
+  distinct(Site, .keep_all = TRUE) 
+
+finalLSA_end <- ending_dates %>%
+  filter(Culture == 'Final LSA') %>%
+  arrange(calAgeBP) %>%
+  distinct(Site, .keep_all = TRUE) 
+
+
+boundary_dates <- rbind(rbind(robberg_beginning, oakhurst_beginning,
+                              wilton_beginning, finalLSA_beginning,
+                              elsa_beginning),
+                        
+                        rbind(robberg_end, oakhurst_end,
+                              wilton_end, finalLSA_end,
+                              elsa_end)) %>%
+  
+  arrange(Culture, Zone_Name, desc(calAgeBP))
+
 ```
 
 # OLE script
@@ -190,8 +426,8 @@ T_extinction <- function(x)
     
   }
   
-  print(mean(Output_TE$Estimate, na.rm=TRUE))
-  print(mean(Output_TE$upperCI, na.rm=TRUE))
+  #print(mean(Output_TE$Estimate, na.rm=TRUE))
+  #print(mean(Output_TE$upperCI, na.rm=TRUE))
   
   Output_TE <-na.omit(Output_TE)
   Output_TE$Cul <- "x"
@@ -200,7 +436,7 @@ T_extinction <- function(x)
   
   Output_TE <- as.data.table(Output_TE)
   write.csv(Output_TE, file = "Results.csv", sep = ",")
-  Output_TE
+  return(Output_TE)
 }
 
 
@@ -227,546 +463,28 @@ T_origin <- function(x)
     
   }
   
-  print(mean(Output_O$Estimate, na.rm=TRUE))
-  print(mean(Output_O$upperCI, na.rm=TRUE))
+  #print(mean(Output_O$Estimate, na.rm=TRUE))
+  #print(mean(Output_O$upperCI, na.rm=TRUE))
   
   Output_O <-na.omit(Output_O)
   Output_O$Cul <- "x"
   
   Output_O <- as.data.table(Output_O)
   write.csv(Output_O, file = "Results.csv", sep = ",")
-  Output_O
+  return(Output_O)
 }
 ```
 
 ## ELSA
 
-```{r}
-
-test_df <- read_csv(paste0(dir, '/data/OLE_dataset.csv'))
-
-## END OF THE ELSA
-
-## Extract the ELSA End subset from the main dataset:
-Dataset<- subset(test_df, Culture=="ELSA" & Phase=="End")
-
-
-Dataset<- subset(boundary_dates, Culture=="ELSA" & Phase=="End")
-
-## Prepare Dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_extinction()
-
-tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025))
-
-
-Dataset<- subset(boundary_dates, Culture=="ELSA" & Phase=="Start")
-
-## Prepare Dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_origin()
-
-tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025))
-```
-
-## Robberg
+### Regional
 
 ```{r}
-Dataset<- subset(boundary_dates, Culture=="Robberg" & Phase=="End")
-
-## Prepare Dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_extinction()
-
-tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025))
-
-Dataset<- subset(boundary_dates, Culture=="Robberg" & Phase=="Start")
-
-## Prepare Dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_origin()
-
-tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025))
-```
-
-## Oakhurst
-
-```{r}
-Dataset<- subset(boundary_dates, Culture=="Oakhurst" & Phase=="End")
-
-## Prepare Dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_extinction()
-
-tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025))
-
-Dataset<- subset(boundary_dates, Culture=="Oakhurst" & Phase=="Start")
-
-## Prepare Dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_origin()
-
-tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025))
-```
-
-## Wilton
-
-```{r}
-Dataset<- subset(boundary_dates, Culture=="Wilton" & Phase=="End")
-
-## Prepare Dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_extinction()
-
-tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025))
-
-
-Dataset<- subset(boundary_dates, Culture=="Wilton" & Phase=="Start")
-
-## Prepare Dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_origin()
-
-tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025))
-```
-
-## Final LSA
-
-```{r}
-Dataset<- subset(boundary_dates, Culture=="Final LSA" & Phase=="End")
-
-## Prepare Dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_extinction()
-
-tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025))
-
-
-Dataset<- subset(boundary_dates, Culture=="Final LSA" & Phase=="Start")
-
-## Prepare Dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_origin()
-
-tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025))
-```
-
-## Early Iron Age
-
-```{r}
-Dataset<- subset(boundary_dates, Culture=="Early Iron Age" & Phase=="End")
-
-## Prepare Dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_extinction()
-
-tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025))
-
-
-Dataset<- subset(boundary_dates, Culture=="Early Iron Age" & Phase=="Start")
-
-## Prepare Dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_origin()
-
-tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025))
-```
-
-## Late Iron Age
-
-```{r}
-Dataset<- subset(boundary_dates, Culture=="Later Iron Age" & Phase=="End")
-
-## Prepare Dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_extinction()
-
-tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025))
-
-
-Dataset<- subset(boundary_dates, Culture=="Later Iron Age" & Phase=="Start")
-
-## Prepare Dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_origin()
-
-tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025))
-```
-
-```{r}
-## =========================================================================
-## Title:   OLE Models for MIS 2 Technocomplex Boundaries in Southern Africa
-## Author:  Svenja Arlt
-## Date:    17.08.2026
-## Description: This script applies Optimal Linear Estimation (OLE) with 
-##          resampling to model the origin and extinction times of MIS 2 
-##          technocomplexes in southern Africa.
-## Input:   OLE_dataset.xlsx
-## Associated publication:
-## Arlt, S. T. 2026. Time revisited: a revised chronology for the 
-## Robberg technocomplex in southern Africa. Quaternary Science Reviews, 392, 110285.
-## [10.1016/j.quascirev.2026.110285]
-## ========================================================================
-
-
-## The R-script was reproduced and adapted from: 
-## KEY, A. J. M. & PROFFITT, T. 2024. Revising the oldest Oldowan: Updated optimal linear estimation models and the impact of Nyayanga (Kenya). 
-## Journal of Human Evolution, 186, 103468.
-## Adapted and shared here with permission from Alastair Key (personal communication, 2026).
-
-## VIDAL-CORDASCO, M., OCIO, D., HICKLER, T. & MARÍN-ARROYO, A. B. 2022. Ecosystem productivity affected the spatiotemporal disappearance of Neanderthals in Iberia. 
-## Nature Ecology & Evolution, 6, 1644–1657.
-## Original code available at: https://github.com/ERC-Subsilience/Data-and-code-associated-with-Iberia-Neanderthal-ecosystems-productivity_Nature-Ecology-Evolution
-## Published under the article's CC BY 4.0 licence (Nature Ecology & Evolution open access terms).
-
-
-## The custom_OLE_fun is based on the OLE function from the sExtinct package:
-## CLEMENTS, C. F. 2013. sExtinct: Calculates the historic date of extinction given a series of sighting events. 
-## R package version 1.1. URL: http://CRAN.R-project.org/package=sExtinct.
-
-
-## The optimal linear estimation method was introduced to archaeology in:
-## KEY, A., ROBERTS, D. L. & JARIĆ, I. 2021. Reconstructing the full temporal range of archaeological phenomena from sparse data. 
-## Journal of Archaeological Science, 135, 105479.
-
-
-
-
-
-## 2) DEFINING THE FUNCTIONS REQUIRED TO PERFORM THE OLE MODELS WITH A RESAMPLING PROCEDURE:
-## Function to perform OLE calculations:
-## custom_OLE_fun is based one the OLE.fun of the sExtinct package but designed as one-tailed test, 
-## with CIupper as the upper bound of the model's 1-α confidence interval and α = 0.05. 
-custom_OLE_fun <- function(dd, alpha) {
-  dd <- subset(dd, dd[, 2] > 0)
-  sights <- rev(sort(dd[, 1]))
-  k <- length(sights)
-  v <- (1 / (k - 1)) * sum(log((sights[1] - sights[k]) / (sights[1] - sights[2:(k - 1)])))
-  e <- matrix(rep(1, k), ncol = 1)
-  SU <- (-log(alpha) / length(sights))^-v  
-  myfun <- function(i, j, v) {
-    (gamma(2 * v + i) * gamma(v + j)) / (gamma(v + i) * gamma(j))
-  }
-  lambda <- outer(1:k, 1:k, myfun, v = v)
-  lambda <- ifelse(lower.tri(lambda), lambda, t(lambda))
-  a <- as.vector(solve(t(e) %*% solve(lambda) %*% e)) * solve(lambda) %*% e
-  upperCI <- max(sights) + ((max(sights) - min(sights)) / (SU - 1))  
-  extest <- sum(t(a) %*% sights)
-  res <- data.frame(Estimate = extest, upperCI = upperCI)  
-  return(res)
-}
-
-
-## Function to estimate the extinction time (end of an industry) from resampling:
-## A resampling procedure (n = 10,000 iterations) is incorporated within the function to account for dating uncertainty by drawing random samples 
-## from a normal distribution defined by the mean age and standard deviation of each dated context.
-T_extinction <- function(x) 
-{
-  Output_TE <- data.frame("Estimate" = c(NA),
-                          "upperCI" = c(NA))
-  set.seed(123)
-  for(i in 1:10000) {                                          
-    n <- 1
-    func1 <- function(x) rnorm(n, mean = x[1], sd = x[2])
-    df<-apply(Dataset[,2:3], 1, FUN = func1)
-    df<-as.data.frame(df)
-    df <- df[with(df, order(-df)), ]
-    df<-as.data.frame(df * -1)
-    names(df)[names(df) == "df"] <- "years"
-    df$sightings<-1
-    OLE<-custom_OLE_fun(df, alpha=0.05)
-    Output_TE[nrow(Output_TE) + 1,] <- c(OLE$Estimate, OLE$upperCI)
-    
-  }
-  
-  print(mean(Output_TE$Estimate, na.rm=TRUE))
-  print(mean(Output_TE$upperCI, na.rm=TRUE))
-  
-  Output_TE <-na.omit(Output_TE)
-  Output_TE$Cul <- "x"
-  
-  Output_TE$Estimate<- Output_TE$Estimate * -1
-  
-  Output_TE <- as.data.table(Output_TE)
-  write.csv(Output_TE, file = "Results.csv", sep = ",")
-  Output_TE
-}
-
-
-## Function to estimate the origin time (start of an industry) from resampling:
-## A resampling procedure (n = 10,000 iterations) is incorporated within the function to account for dating uncertainty by drawing random samples 
-## from a normal distribution defined by the mean age and standard deviation of each dated context.
-T_origin <- function(x) 
-{
-  Output_O <- data.frame("Estimate" = c(NA),
-                         "upperCI" = c(NA))
-  
-  set.seed(123)
-  for(i in 1:10000) {                                          
-    n <- 1
-    func1 <- function(x) rnorm(n, mean = x[1], sd = x[2])
-    df<-apply(Dataset[,2:3], 1, FUN = func1)
-    df<-as.data.frame(df)
-    df <- df[with(df, order(-df)), ]
-    df<-as.data.frame(df)
-    names(df)[names(df) == "df"] <- "years"
-    df$sightings<-1
-    OLE<-custom_OLE_fun(df, alpha=0.05)
-    Output_O[nrow(Output_O) + 1,] <- c(OLE$Estimate, OLE$upperCI)
-    
-  }
-  
-  print(mean(Output_O$Estimate, na.rm=TRUE))
-  print(mean(Output_O$upperCI, na.rm=TRUE))
-  
-  Output_O <-na.omit(Output_O)
-  Output_O$Cul <- "x"
-  
-  Output_O <- as.data.table(Output_O)
-  write.csv(Output_O, file = "Results.csv", sep = ",")
-  Output_O
-}
-
-
-## 3) APPLYING OPTIMAL LINEAR ESTIMATION (OLE):
-
-## SUBCONTINENTAL APPROACH:
-
-## Load the dataset (Supplementary Material 4; excel sheet "Subcontinent") containing the dated contexts selected for each technocomplex boundary.
-## While importing the dataset, rename it to ‘OLE’.
-## Each subset of 10 dates is used to estimate the origin or extinction time of an industry using the OLE method.
-DF<- OLE
-head(DF)
-
-
-## END OF THE ELSA
-
-## Extract the ELSA End subset from the main dataset:
-Dataset<- subset(DF, Culture=="ELSA" & Phase=="End")
-Dataset
-
-
-## Prepare Dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-CRE_Dataset_ELSA_End
-
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-T_extinction()
-
-## Rename the output CSV file ‘Results’ to ‘Results_Subcontinent_ELSA_End’ in your project folder.
-
-
-## START OF THE ROBBERG:
-
-## Extract the Robberg Start subset from the main dataset:
-Dataset<- subset(DF, Culture=="Robberg" & Phase=="Start")
-Dataset
-
-
-## Prepare dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_Robberg_Start<- as.data.frame(Dataset$calAgeBP)
-CRE_Dataset_Robberg_Start <- CRE_Dataset_Robberg_Start[order(-CRE_Dataset_Robberg_Start[,1]), ]
-CRE_Dataset_Robberg_Start<- as.data.frame(CRE_Dataset_Robberg_Start)
-CRE_Dataset_Robberg_Start$sightings<-1
-CRE_Dataset_Robberg_Start
-custom_OLE_fun(CRE_Dataset_Robberg_Start, alpha=0.05)
-
-
-## Apply T_origin with resampling to the Robberg Start dataset:
-T_origin()
-
-## Rename the output CSV file ‘Results’ to ‘Results_Subcontinent_Robberg_Start’ in your project folder.
-
-
-## END OF THE ROBBERG:
-
-## Extract the Robberg End subset from the main dataset:
-Dataset<- subset(DF, Culture=="Robberg" & Phase=="End")
-Dataset
-
-
-## Prepare dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_Robberg_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_Robberg_End <- CRE_Dataset_Robberg_End[order(-CRE_Dataset_Robberg_End[,1]), ]
-CRE_Dataset_Robberg_End<- as.data.frame(CRE_Dataset_Robberg_End)
-CRE_Dataset_Robberg_End$sightings<-1
-CRE_Dataset_Robberg_End
-
-custom_OLE_fun(CRE_Dataset_Robberg_End, alpha=0.05)
-
-
-## Apply T_extinction with resampling to the Robberg End dataset:
-T_extinction()
-
-## Rename the output CSV file ‘Results’ to ‘Results_Subcontinent_Robberg_End’ in your project folder.
-
-
-## START OF THE OAKHURST
-
-## Extract the Oakhurst Start subset from the main dataset:
-Dataset<- subset(DF, Culture=="Oakhurst" & Phase=="Start")
-Dataset
-
+Dataset <- boundary_dates %>%
+  filter(Culture == 'ELSA') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(desc(calAgeBP)) %>%
+  head(10)
 
 ## Prepare dataset for OLE and compute Central Range Estimates:
 CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
@@ -777,77 +495,1119 @@ CRE_Dataset_Oakhurst_Start
 custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
 
 
-## Apply T_origin with resampling to the Oakhurst Start dataset:
-T_origin()
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_origin()
 
-## Rename the output CSV file ‘Results’ to ‘Results_Subcontinent_Oakhurst_Start’ in your project folder.
-
-
-## 4) VISUALISING OLE RESULTS AS VIOLIN GRAPHS
-
-## Import all ‘Results’ CSV files.
-
-## Assign technocomplex boundary labels to each result dataset:
-Results_Subcontinent_ELSA_End$newcol <- c("ELSA End")
-colnames(Results_Subcontinent_ELSA_End)[colnames(Results_Subcontinent_ELSA_End) == "newcol"] <- "Period"
-Results_Subcontinent_Robberg_Start$newcol <- c("Robberg Start")
-colnames(Results_Subcontinent_Robberg_Start)[colnames(Results_Subcontinent_Robberg_Start) == "newcol"] <- "Period"
-Results_Subcontinent_Robberg_End$newcol <- c("Robberg End")
-colnames(Results_Subcontinent_Robberg_End)[colnames(Results_Subcontinent_Robberg_End) == "newcol"] <- "Period"
-Results_Subcontinent_Oakhurst_Start$newcol <- c("Oakhurst Start")
-colnames(Results_Subcontinent_Oakhurst_Start)[colnames(Results_Subcontinent_Oakhurst_Start) == "newcol"] <- "Period"
+elsa_start <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
+         RFZ = 'ZA')
 
 
-## Merge all four result datasets into a single data frame:
-Results_Subcontinent_OLE <- rbind(Results_Subcontinent_ELSA_End, Results_Subcontinent_Robberg_Start, Results_Subcontinent_Robberg_End, Results_Subcontinent_Oakhurst_Start) 
+Dataset <- boundary_dates %>%
+  filter(Culture == 'ELSA') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(calAgeBP) %>%
+  head(10)
+
+## Prepare Dataset for OLE and compute Central Range Estimates:
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
 
 
-## Set Period as an ordered factor to control the plotting sequence:
-Results_Subcontinent_OLE$Period <- factor(Results_Subcontinent_OLE$Period, levels = c("ELSA End", "Robberg Start", "Robberg End", "Oakhurst Start"))
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_extinction()
+
+elsa_end <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
+         RFZ = 'ZA')
+```
+
+### Rainfall Zones
+
+```{r}
+# Summer Rainfall Zone
+Dataset <- boundary_dates %>%
+  filter(Culture == 'ELSA', Zone_Name == 'S') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(desc(calAgeBP)) %>%
+  head(10)
+
+CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
+CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
+CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
+CRE_Dataset_Oakhurst_Start$sightings<-1
+custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
+
+tmp <- T_origin()
+
+elsa_start_s <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
+         RFZ = unique(Dataset$Zone_Name))
 
 
-## Generate violin plots for each technocomplex boundary:
-ggplot(Results_Subcontinent_OLE, aes(x=Period, y=Estimate, colour=Period, fill=Period)) +
-  geom_violin(alpha = 0.34) +
-  geom_boxplot(colour = "#3D3D3D", alpha = 5, width = 0.04) +
-  theme_classic(
-  ) +
+#################################
+####### ENDING DATES ############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'ELSA', Zone_Name == 'S') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(calAgeBP) %>%
+  head(10)
+
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_extinction()
+
+elsa_end_s <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
+         RFZ = unique(Dataset$Zone_Name))
+
+###########################################
+######## Winter Rainfall Zone #############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'ELSA', Zone_Name == 'W') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(desc(calAgeBP)) %>%
+  head(10)
+
+CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
+CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
+CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
+CRE_Dataset_Oakhurst_Start$sightings<-1
+CRE_Dataset_Oakhurst_Start
+custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
+
+tmp <- T_origin()
+
+elsa_start_w <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
+         RFZ = unique(Dataset$Zone_Name))
+
+
+#################################
+####### ENDING DATES ############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'ELSA', Zone_Name == 'W') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(calAgeBP) %>%
+  head(10)
+
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_extinction()
+
+elsa_end_w <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
+         RFZ = unique(Dataset$Zone_Name))
+
+###########################################
+######## Year-round Rainfall Zone #############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'ELSA', Zone_Name == 'Y') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(desc(calAgeBP)) %>%
+  head(10)
+
+CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
+CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
+CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
+CRE_Dataset_Oakhurst_Start$sightings<-1
+CRE_Dataset_Oakhurst_Start
+custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
+
+tmp <- T_origin()
+
+elsa_start_y <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
+         RFZ = unique(Dataset$Zone_Name))
+
+
+#################################
+####### ENDING DATES ############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'ELSA', Zone_Name == 'Y') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(calAgeBP) %>%
+  head(10)
+
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_extinction()
+
+elsa_end_y <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
+         RFZ = unique(Dataset$Zone_Name))
+```
+
+```{r}
+elsa_rfz <- rbind(elsa_start, elsa_start_s, elsa_start_w, elsa_start_y,
+                  elsa_end, elsa_end_s, elsa_end_w, elsa_end_y)
+```
+
+## Robberg
+
+### Regional
+
+```{r}
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Robberg') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(desc(calAgeBP)) %>%
+  head(10)
+
+## Prepare dataset for OLE and compute Central Range Estimates:
+CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
+CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
+CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
+CRE_Dataset_Oakhurst_Start$sightings<-1
+CRE_Dataset_Oakhurst_Start
+custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_origin()
+
+rob_start <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
+         RFZ = 'ZA')
+
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Robberg') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(calAgeBP) %>%
+  head(10)
+
+## Prepare Dataset for OLE and compute Central Range Estimates:
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_extinction()
+
+rob_end <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
+         RFZ = 'ZA')
+```
+
+### Rainfall Zones
+
+```{r}
+# Summer Rainfall Zone
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Robberg', Zone_Name == 'S') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(desc(calAgeBP)) %>%
+  head(10)
+
+CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
+CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
+CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
+CRE_Dataset_Oakhurst_Start$sightings<-1
+custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
+
+tmp <- T_origin()
+
+rob_start_s <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
+         RFZ = unique(Dataset$Zone_Name))
+
+
+#################################
+####### ENDING DATES ############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Robberg', Zone_Name == 'S') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(calAgeBP) %>%
+  head(10)
+
+CRE_Dataset_Robberg_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_Robberg_End <- CRE_Dataset_Robberg_End[order(-CRE_Dataset_Robberg_End[,1]), ]
+CRE_Dataset_Robberg_End<- as.data.frame(CRE_Dataset_Robberg_End)
+CRE_Dataset_Robberg_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_Robberg_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the Robberg End dataset:
+tmp <- T_extinction()
+
+rob_end_s <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
+         RFZ = unique(Dataset$Zone_Name))
+
+###########################################
+######## Winter Rainfall Zone #############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Robberg', Zone_Name == 'W') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(desc(calAgeBP)) %>%
+  head(10)
+
+CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
+CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
+CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
+CRE_Dataset_Oakhurst_Start$sightings<-1
+CRE_Dataset_Oakhurst_Start
+custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
+
+tmp <- T_origin()
+
+rob_start_w <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
+         RFZ = unique(Dataset$Zone_Name))
+
+
+#################################
+####### ENDING DATES ############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Robberg', Zone_Name == 'W') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(calAgeBP) %>%
+  head(10)
+
+CRE_Dataset_Robberg_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_Robberg_End <- CRE_Dataset_Robberg_End[order(-CRE_Dataset_Robberg_End[,1]), ]
+CRE_Dataset_Robberg_End<- as.data.frame(CRE_Dataset_Robberg_End)
+CRE_Dataset_Robberg_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_Robberg_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the Robberg End dataset:
+tmp <- T_extinction()
+
+rob_end_w <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
+         RFZ = unique(Dataset$Zone_Name))
+
+###########################################
+######## Year-round Rainfall Zone #############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Robberg', Zone_Name == 'Y') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(desc(calAgeBP)) %>%
+  head(10)
+
+CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
+CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
+CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
+CRE_Dataset_Oakhurst_Start$sightings<-1
+CRE_Dataset_Oakhurst_Start
+custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
+
+tmp <- T_origin()
+
+rob_start_y <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
+         RFZ = unique(Dataset$Zone_Name))
+
+
+#################################
+####### ENDING DATES ############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Robberg', Zone_Name == 'Y') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(calAgeBP) %>%
+  head(10)
+
+CRE_Dataset_Robberg_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_Robberg_End <- CRE_Dataset_Robberg_End[order(-CRE_Dataset_Robberg_End[,1]), ]
+CRE_Dataset_Robberg_End<- as.data.frame(CRE_Dataset_Robberg_End)
+CRE_Dataset_Robberg_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_Robberg_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the Robberg End dataset:
+tmp <- T_extinction()
+
+rob_end_y <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
+         RFZ = unique(Dataset$Zone_Name))
+```
+
+```{r}
+rob_rfz <- rbind(rob_start, rob_start_s, rob_start_w, rob_start_y,
+                 rob_end, rob_end_s, rob_end_w, rob_end_y)
+```
+
+## Oakhurst
+
+### Regional
+
+```{r}
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Oakhurst') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(desc(calAgeBP)) %>%
+  head(10)
+
+## Prepare dataset for OLE and compute Central Range Estimates:
+CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
+CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
+CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
+CRE_Dataset_Oakhurst_Start$sightings<-1
+CRE_Dataset_Oakhurst_Start
+custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_origin()
+
+oak_start <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
+         RFZ = 'ZA')
+
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Oakhurst') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(calAgeBP) %>%
+  head(10)
+
+## Prepare Dataset for OLE and compute Central Range Estimates:
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_extinction()
+
+oak_end <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
+         RFZ = 'ZA')
+```
+
+### Rainfall Zones
+
+```{r}
+# Summer Rainfall Zone
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Oakhurst', Zone_Name == 'S') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(desc(calAgeBP)) %>%
+  head(10)
+
+CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
+CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
+CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
+CRE_Dataset_Oakhurst_Start$sightings<-1
+custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
+
+tmp <- T_origin()
+
+oak_start_s <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
+         RFZ = unique(Dataset$Zone_Name))
+
+
+#################################
+####### ENDING DATES ############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Oakhurst', Zone_Name == 'S') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(calAgeBP) %>%
+  head(10)
+
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_extinction()
+
+oak_end_s <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
+         RFZ = unique(Dataset$Zone_Name))
+
+###########################################
+######## Winter Rainfall Zone #############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Oakhurst', Zone_Name == 'W') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(desc(calAgeBP)) %>%
+  head(10)
+
+CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
+CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
+CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
+CRE_Dataset_Oakhurst_Start$sightings<-1
+CRE_Dataset_Oakhurst_Start
+custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
+
+#tmp <- T_origin()
+# Only two dates for winter rainfall zone
+
+oak_start_w <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
+         RFZ = unique(Dataset$Zone_Name))
+
+
+#################################
+####### ENDING DATES ############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Oakhurst', Zone_Name == 'W') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(calAgeBP) %>%
+  head(10)
+
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+#tmp <- T_extinction()
+
+oak_end_w <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
+         RFZ = unique(Dataset$Zone_Name))
+
+###########################################
+######## Year-round Rainfall Zone #############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Oakhurst', Zone_Name == 'Y') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(desc(calAgeBP)) %>%
+  head(10)
+
+CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
+CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
+CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
+CRE_Dataset_Oakhurst_Start$sightings<-1
+CRE_Dataset_Oakhurst_Start
+custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
+
+tmp <- T_origin()
+
+oak_start_y <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
+         RFZ = unique(Dataset$Zone_Name))
+
+
+#################################
+####### ENDING DATES ############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Oakhurst', Zone_Name == 'Y') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(calAgeBP) %>%
+  head(10)
+
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_extinction()
+
+oak_end_y <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
+         RFZ = unique(Dataset$Zone_Name))
+```
+
+```{r}
+oak_rfz <- rbind(oak_start, oak_start_s, oak_start_y,
+                 oak_end, oak_end_s, oak_end_y)
+```
+
+## Wilton
+
+### Regional
+
+```{r}
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Wilton') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(desc(calAgeBP)) %>%
+  head(10)
+
+## Prepare dataset for OLE and compute Central Range Estimates:
+CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
+CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
+CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
+CRE_Dataset_Oakhurst_Start$sightings<-1
+custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_origin()
+
+wil_start <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
+         RFZ = 'ZA')
+
+
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Wilton') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(calAgeBP) %>%
+  head(10)
+
+## Prepare Dataset for OLE and compute Central Range Estimates:
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_extinction()
+
+wil_end <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
+         RFZ = 'ZA')
+```
+
+### Rainfall Zones
+
+```{r}
+# Summer Rainfall Zone
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Wilton', Zone_Name == 'S') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(desc(calAgeBP)) %>%
+  head(10)
+
+CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
+CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
+CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
+CRE_Dataset_Oakhurst_Start$sightings<-1
+custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
+
+tmp <- T_origin()
+
+wil_start_s <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
+         RFZ = unique(Dataset$Zone_Name))
+
+
+#################################
+####### ENDING DATES ############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Wilton', Zone_Name == 'S') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(calAgeBP) %>%
+  head(10)
+
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_extinction()
+
+wil_end_s <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
+         RFZ = unique(Dataset$Zone_Name))
+
+###########################################
+######## Winter Rainfall Zone #############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Wilton', Zone_Name == 'W') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(desc(calAgeBP)) %>%
+  head(10)
+
+CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
+CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
+CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
+CRE_Dataset_Oakhurst_Start$sightings<-1
+CRE_Dataset_Oakhurst_Start
+custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
+
+# Only two observations
+#tmp <- T_origin()
+
+wil_start_w <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
+         RFZ = unique(Dataset$Zone_Name))
+
+
+#################################
+####### ENDING DATES ############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Wilton', Zone_Name == 'W') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(calAgeBP) %>%
+  head(10)
+
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+#tmp <- T_extinction()
+
+wil_end_w <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
+         RFZ = unique(Dataset$Zone_Name))
+
+###########################################
+######## Year-round Rainfall Zone #############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Wilton', Zone_Name == 'Y') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(desc(calAgeBP)) %>%
+  head(10)
+
+CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
+CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
+CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
+CRE_Dataset_Oakhurst_Start$sightings<-1
+CRE_Dataset_Oakhurst_Start
+custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
+
+tmp <- T_origin()
+
+wil_start_y <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
+         RFZ = unique(Dataset$Zone_Name))
+
+
+#################################
+####### ENDING DATES ############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Wilton', Zone_Name == 'Y') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(calAgeBP) %>%
+  head(10)
+
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_extinction()
+
+wil_end_y <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
+         RFZ = unique(Dataset$Zone_Name))
+```
+
+```{r}
+wil_rfz <- rbind(wil_start, wil_start_s, wil_start_y,
+                 wil_end, wil_end_s, wil_end_y)
+```
+
+## Final LSA
+
+### Regional
+
+```{r}
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Final LSA') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(desc(calAgeBP)) %>%
+  head(10)
+
+## Prepare dataset for OLE and compute Central Range Estimates:
+CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
+CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
+CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
+CRE_Dataset_Oakhurst_Start$sightings<-1
+custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_origin()
+
+lsa_start <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
+         RFZ = 'ZA')
+
+
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Final LSA') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(calAgeBP) %>%
+  head(10)
+
+## Prepare Dataset for OLE and compute Central Range Estimates:
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_extinction()
+
+lsa_end <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
+         RFZ = 'ZA')
+```
+
+### Rainfall Zones
+
+```{r}
+# Summer Rainfall Zone
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Final LSA', Zone_Name == 'S') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(desc(calAgeBP)) %>%
+  head(10)
+
+CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
+CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
+CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
+CRE_Dataset_Oakhurst_Start$sightings<-1
+custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
+
+tmp <- T_origin()
+
+lsa_start_s <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
+         RFZ = unique(Dataset$Zone_Name))
+
+
+#################################
+####### ENDING DATES ############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Final LSA', Zone_Name == 'S') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(calAgeBP) %>%
+  head(10)
+
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_extinction()
+
+lsa_end_s <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
+         RFZ = unique(Dataset$Zone_Name))
+
+###########################################
+######## Winter Rainfall Zone #############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Final LSA', Zone_Name == 'W') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(desc(calAgeBP)) %>%
+  head(10)
+
+CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
+CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
+CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
+CRE_Dataset_Oakhurst_Start$sightings<-1
+CRE_Dataset_Oakhurst_Start
+custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
+
+tmp <- T_origin()
+
+lsa_start_w <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
+         RFZ = unique(Dataset$Zone_Name))
+
+
+#################################
+####### ENDING DATES ############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Final LSA', Zone_Name == 'W') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(calAgeBP) %>%
+  head(10)
+
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_extinction()
+
+lsa_end_w <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
+         RFZ = unique(Dataset$Zone_Name))
+
+###########################################
+######## Year-round Rainfall Zone #############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Final LSA', Zone_Name == 'Y') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(desc(calAgeBP)) %>%
+  head(10)
+
+CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
+CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
+CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
+CRE_Dataset_Oakhurst_Start$sightings<-1
+CRE_Dataset_Oakhurst_Start
+custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
+
+tmp <- T_origin()
+
+lsa_start_y <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
+         RFZ = unique(Dataset$Zone_Name))
+
+
+#################################
+####### ENDING DATES ############
+Dataset <- boundary_dates %>%
+  filter(Culture == 'Final LSA', Zone_Name == 'Y') %>%
+  distinct(Site, .keep_all = TRUE) %>%
+  arrange(calAgeBP) %>%
+  head(10)
+
+CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
+CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
+CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
+CRE_Dataset_ELSA_End$sightings<-1
+
+custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+
+
+## Apply T_extinction with resampling to the ELSA End dataset:
+tmp <- T_extinction()
+
+lsa_end_y <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
+         RFZ = unique(Dataset$Zone_Name))
+```
+
+```{r}
+lsa_rfz <- rbind(lsa_start, lsa_start_s, lsa_start_w, lsa_start_y,
+                 lsa_end, lsa_end_s, lsa_end_w, lsa_end_y)
+```
+
+## Plot Ranges
+
+```{r}
+df_comb <- rbind(elsa_rfz, rob_rfz, oak_rfz, wil_rfz, lsa_rfz) %>%
+  mutate(lwr = ifelse(lwr < 0, 0, lwr),
+         upr = ifelse(upr > 35000, 35000, upr),
+         
+         Culture = factor(Culture, levels = 
+                            c('ELSA_Origin', 'ELSA_Termination',
+                             'Robberg_Origin', 'Robberg_Termination',
+                             'Oakhurst_Origin', 'Oakhurst_Termination',
+                             'Wilton_Origin', 'Wilton_Termination',
+                             'Final LSA_Origin', 'Final LSA_Termination')),
+         
+         Industry = c(rep('ELSA', 8),
+                      rep('Robberg', 8),
+                      rep('Oakhurst', 6),
+                      rep('Wilton', 6),
+                      rep('Final LSA', 8)),
+         Industry = factor(Industry,
+                           levels = c('ELSA', 'Robberg',
+                                      'Oakhurst', 'Wilton',
+                                      'Final LSA')))
+
+ggplot(df_comb %>% 
+         filter(!str_detect(Culture, 'ELSA'),
+                str_detect(RFZ, 'ZA')),
+       aes(x = median, y = Industry)) +
+  geom_pointrange(aes(xmin = lwr, xmax = upr), size = 0.5,
+                  position = position_dodge(width = 0.5)) +
   labs(
-    title = "OLE-Modelled Chronology of MIS 2 Technocomplexes in Southern Africa",
-    x = "Technocomplex boundaries",
-    y = "Age (years)",
+    title = "Posterior Estimates and 95% Credible Intervals",
+    x = "Age (Cal BP)",
+    y = ""
   ) +
-  theme(plot.title = element_text(size = 15, hjust = 0),
-        axis.text.x = element_text(size = 12),
-        axis.text.y = element_text(size = 12),
-        axis.title = element_text(size = 14)) +
-  scale_y_reverse(
-    breaks = seq(5000, 40000, 5000),
-    minor_breaks = seq(5000, 40000, 1000),
-    labels = comma, 
-    limits = c(37000, 6000)
-  ) +
-  theme(legend.position = "none") +
-  scale_colour_manual(
-    values = c(
-      "#828282",
-      "#b1e8ee",
-      "#259faf",
-      "#d6c087"
-    )
-  ) +
-  scale_fill_manual(
-    values = c(
-      "#828282",
-      "#b1e8ee",
-      "#259faf",
-      "#d6c087"
-    )
-  )
-ggsave("OLE MIS2.png", width = 8, height = 5, dpi = 600)
+  theme_minimal()
+```
 
-## 5) REGIONAL MODELS
-## Apply the same procedure as outlined in Section 3, loading the appropriate regional subsets from Supplementary Material 4.
-## Each region should be processed individually using the corresponding sheet (‘SRZ’, ‘YRZ’, and ‘WRZ’) within the OLE dataset file.
+```{r}
+ggplot(df_comb %>% 
+         filter(!str_detect(Culture, 'ELSA'),
+                !str_detect(RFZ, 'ZA')),
+       aes(x = median, y = Industry, group = RFZ)) +
+  geom_pointrange(aes(xmin = lwr, xmax = upr, color = RFZ), size = 0.5,
+                  position = position_dodge(width = 0.5),) +
+  labs(
+    title = "",
+    x = "Age (Cal BP)",
+    y = ""
+  ) +
+  theme_minimal()
 
 ```
