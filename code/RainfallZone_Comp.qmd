@@ -1,0 +1,235 @@
+---
+title: "Rainfall Zones"
+format: html
+editor: visual
+---
+
+```{r}
+#| message: false
+#| warning: false
+
+library(here)
+
+library(ggplot2)
+library(scales)
+library(data.table)
+
+library(tidyverse)
+library(tidybayes)
+
+library(brms)
+
+library(rcarbon)
+
+library(geodata)
+library(terra)
+library(sf)
+
+library(gt)
+library(gtsummary)
+```
+
+```{r}
+# assign directory
+dir <- here::here()
+
+# Download monthly precipitation data for South Africa (ISO code: ZAF)
+# This returns a SpatRaster with 12 layers (January = 1, ..., December = 12)
+global_clim <- geodata::worldclim_global(
+  var = "prec", 
+  res = 10, 
+  path = paste0(dir, '/data/')
+)
+
+southern_africa_extent <- terra::ext(10, 41, -35, -10)
+sa_precip <- terra::crop(global_clim, southern_africa_extent)
+
+# Sum the rainfall for the distinct seasonal periods
+# Winter: April (4) to September (9)
+winter_months <- sa_precip[[4:9]]
+winter_total  <- sum(winter_months)
+
+# Summer: October (10) to March (3)
+# Note: WorldClim layers are stacked Jan-Dec, so we grab Oct-Dec and Jan-Mar
+summer_months <- sa_precip[[c(10, 11, 12, 1, 2, 3)]]
+summer_total  <- sum(summer_months)
+
+# Total Annual Precipitation (MAP)
+annual_total <- sum(sa_precip)
+
+# Calculate the percentage of annual rainfall that occurs in Winter
+winter_pct <- (winter_total / annual_total) * 100
+
+
+# Classify into Winter, Summer, and Year-Round Regimes
+# Standard climatological rule-of-thumb:
+# - Winter Zone: > 60% of rain falls in winter (Apr-Sep)
+# - Summer Zone: < 35% of rain falls in winter (meaning > 65% falls in summer)
+# - Year-Round Zone: Balanced distribution (between 35% and 60% winter rain)
+classify_matrix <- matrix(c(
+  0,  35, 1,   # Zone 1: Summer Rainfall Zone (SRZ)
+  35,  60, 2,   # Zone 2: Year-Round Rainfall Zone (YRZ)
+  60, 100, 3    # Zone 3: Winter Rainfall Zone (WRZ)
+), ncol = 3, byrow = TRUE)
+
+sa_zones_raster <- classify(winter_pct, classify_matrix, right = FALSE)
+names(sa_zones_raster) <- "Seasonality_Zone"
+
+# Convert classified raster cells into clean Vector Polygon Boundaries
+sa_zones_poly <- as.polygons(sa_zones_raster, aggregate = TRUE)
+
+# Convert to an sf object for mapping and attribute labeling
+sa_zones_sf <- st_as_sf(sa_zones_poly)
+
+
+# Apply descriptive factors
+sa_zones_sf$Zone_Name <- factor(sa_zones_sf$Seasonality_Zone,
+                                ordered = TRUE,
+                                levels = c(1, 2, 3),
+                                labels = c("S", 
+                                           "Y", 
+                                           "W"))
+
+# Map the finalized zone boundaries
+ggplot(data = sa_zones_sf) +
+  geom_sf(aes(fill = Zone_Name), color = "white", size = 0.1) +
+  scale_fill_manual(values = c("#f39c12", "#2ecc71", "#3498db"), 
+                    name = "Rainfall Seasonality") +
+  theme_minimal() +
+  labs(title = "Calculated Rainfall Seasonality Zones of South Africa",
+       subtitle = "Generated dynamically via WorldClim monthly baselines",
+       caption = "Summer: Oct-Mar | Winter: Apr-Sep")
+
+# Export the boundaries to your local GIS working folder
+st_write(sa_zones_sf, paste0(dir, '/results/shape_file/SA_Seasonality_Zones.shp'), 
+         delete_layer = TRUE)
+```
+
+```{r}
+#| message: false
+#| warning: false
+
+
+# Import data and combine datasets
+
+df_elsa <- read_csv(paste0(dir, '/data/raw_c14/Svenja_ELSA_Dates.csv')) |>
+  mutate(Industry = 'ELSA')
+df_oak <- read_csv(paste0(dir, '/data/raw_c14/Svenja_Oakhurst_Dates.csv')) |>
+  mutate(Industry = 'Oakhurst')
+df_rob <- read_csv(paste0(dir, '/data/raw_c14/Svenja_Robberg_Dates.csv')) |>
+  mutate(Industry = 'Robberg')
+
+sard <- read_csv(paste0(dir, '/data/raw_c14/SARD_Mar2021_14C.csv')) |>
+  filter(Species != "Homo sapiens" | is.na(Species)) |>
+  select(Site, `Lab ID`, RFZ, `Material dated`, Date, Uncertainty,
+         `Archaeological Sub-chronology`, DecdegS, DecdegE) |>
+  rename(labnr = `Lab ID`, c14age = Date, c14std = Uncertainty,
+         Industry = `Archaeological Sub-chronology`) |>
+  mutate(c14age = as.numeric(c14age),
+         c14std = as.numeric(c14std),
+         
+         Industry = ifelse(Industry == 'ELSA/transitional', 'ELSA', Industry),
+         
+         Industry = ifelse(Industry == 'Ceramic LSA', 'Ceramic Final LSA', 
+                           Industry))
+
+
+svenja <- rbind(df_elsa, df_oak, df_rob) %>%
+  filter(!is.na(Site)) %>%
+  rename(labnr = Sample, c14age = `Age (BP)`, c14std = 'Error')  %>%
+  mutate(Site = ifelse(str_detect(Site, 'Ntloana'), 'Ntloana Tšoana', Site),
+         Site = ifelse(Site == 'Heuningneskrans', 'Heuningsneskrans', Site),
+         Site = ifelse(Site == 'Bushman Rockshelter', 'Bushman Rock  Shelter',
+                       Site),
+         Site = ifelse(str_detect(Site, 'Canteen'), 'Canteen Kopje', Site),
+         Site = ifelse(Site == 'Grassridge Rockshelter', 'Grassridge', Site),
+         Site = ifelse(Site == 'Matjes River Rockshelter', 'Matjies River',
+                       Site),
+         Site = ifelse(Site == 'Siphiso Shelter', 'Siphiso', Site))
+```
+
+```{r}
+#| message: false
+#| warning: false
+
+
+#  onvert the data frame into an sf spatial object
+# WGS84 (EPSG: 4326) is the standard projection for GPS coordinates
+sard_sf <- st_as_sf(sard %>% filter(!is.na(DecdegE)),
+                    coords = c("DecdegE", "DecdegS"), crs = 4326)
+
+# Match projections
+# Your rainfall boundaries and points MUST be in the exact same projection
+sa_zones_sf <- st_transform(sa_zones_sf, crs = st_crs(sard_sf))
+
+# erform a Spatial Join
+# This assigns all attributes from 'sa_zones_sf' to the intersecting points
+points_with_zones_sf <- st_join(sard_sf, sa_zones_sf, join = st_intersects)
+
+
+final_df <- points_with_zones_sf %>%
+  mutate(
+    lon = st_coordinates(.)[,1],
+    lat = st_coordinates(.)[,2]
+  ) %>%
+  st_drop_geometry()
+
+#############################
+#############################
+# These sites are absent from SARD and do not have coordinates yet
+revised_coord <- 
+  tibble(
+    Site = c('Klipdrift Cave', 'Erfkroon', 'Malony\'s Kloof A',
+             'Ga-Mohana Hill North', 'Grootvloer',
+             'Mertenhof'), # closest to Klein Kliphuis
+    DecdegS = c(-34.451605, -28.868, -28.37409, -28.868, -29.984,
+                -22.9),
+    DecdegE = c(20.724303, 25.594, 24.16462, 25.594, 20.522,
+                18.9)
+  )
+
+
+revised_sf <- st_as_sf(revised_coord %>% filter(!is.na(DecdegE)),
+                       coords = c("DecdegE", "DecdegS"), crs = 4326)
+
+revised_zones_sf <- st_transform(sa_zones_sf, crs = st_crs(revised_sf))
+
+
+points_with_zones_sf <- st_join(revised_sf, revised_zones_sf, join = st_intersects)
+
+
+revised_df <- points_with_zones_sf %>%
+  mutate(
+    lon = st_coordinates(.)[,1],
+    lat = st_coordinates(.)[,2]
+  ) %>%
+  st_drop_geometry()
+```
+
+```{r}
+# merge dataframes
+df <- final_df %>%
+  full_join(svenja, relationship = 'many-to-many') %>%
+  distinct(labnr, .keep_all = TRUE) %>%
+  mutate(Zone_Name = as.character(Zone_Name),
+         Zone_Name = ifelse(is.na(Zone_Name), RFZ, Zone_Name),
+         Zone_Name = ifelse(Site == 'Canteen Kopje', 'S', Zone_Name), # from SARD
+         
+         # From the revised coordinates above
+         Zone_Name = ifelse(Site == 'Klipdrift Cave', 'Y', Zone_Name),
+         Zone_Name = ifelse(Site == 'Erfkroon', 'Y', Zone_Name),
+         Zone_Name = ifelse(Site == 'Malony\'s Kloof A', 'S', Zone_Name),
+         Zone_Name = ifelse(Site == 'Ga-Mohana Hill North', 'S', Zone_Name),
+         Zone_Name = ifelse(Site == 'Grootvloer', 'S', Zone_Name),
+         Zone_Name = ifelse(Site == 'Mertenhof', 'S', Zone_Name)
+  ) %>%
+  select(c(Site:Zone_Name), -Seasonality_Zone) %>%
+  group_by(Site) %>%
+  fill(Zone_Name, .direction = "downup") %>%
+  ungroup() %>%
+  rename(Loftus_RFZ = RFZ, Gregory_RFZ = Zone_Name)
+
+
+
+write_csv(df, paste0(dir, '/results/tables/Merged_C14.csv'))
+```
