@@ -207,6 +207,70 @@ revised_df <- points_with_zones_sf %>%
 ```
 
 ```{r}
+za_map <- za_df %>%
+  distinct(Site, .keep_all = TRUE)
+filter(!is.na(lat)) %>%
+  ungroup()
+
+sites_sf <- st_as_sf(
+  za_map,
+  coords = c("lon", "lat"),
+  crs = 4326
+)
+
+sites_proj <- st_transform(
+  sites_sf,
+  32734
+)
+
+
+coords <- st_coordinates(sites_proj)
+
+
+za_sard <- sites_proj |>
+  mutate(x = coords[,1],
+         y = coords[,2])
+
+africa_map <- ne_countries(scale = "medium", 
+                           continent = "Africa", returnclass = "sf")
+
+
+png(paste0(dir, "/results/figures/Fig1.png"), 
+    width = 2400, height = 1800, res = 300)
+
+ggplot()+
+  geom_sf(data = africa_map, fill = "antiquewhite", color = "darkgray") +
+  geom_sf(data = za_sard %>% mutate(
+    Industry = factor(Industry, levels = c('Robberg', 'Oakhurst',
+                                           'Wilton', 'Final LSA'))
+  ),
+  aes(color = Zone_Name)) +
+  coord_sf(xlim = c(10, 42), ylim = c(-35, -10), expand = FALSE) +
+  labs(color = 'RFZ') +
+  theme_minimal()
+
+dev.off()
+
+
+png(paste0(dir, "/results/figures/Fig2.png"), 
+    width = 2400, height = 1800, res = 300)
+
+ggplot()+
+  geom_sf(data = africa_map, fill = "antiquewhite", color = "darkgray") +
+  geom_sf(data = za_sard %>% mutate(
+    Industry = factor(Industry, levels = c('Robberg', 'Oakhurst',
+                                           'Wilton', 'Final LSA'))
+  ) %>% filter(!is.na(Industry)),
+  aes(color = Zone_Name)) +
+  facet_wrap(~Industry) +
+  coord_sf(xlim = c(10, 42), ylim = c(-35, -10), expand = FALSE) +
+  labs(color = 'Regional Context') +
+  theme_minimal()
+
+dev.off()
+```
+
+```{r}
 # merge dataframes
 df <- final_df %>%
   full_join(svenja, relationship = 'many-to-many') %>%

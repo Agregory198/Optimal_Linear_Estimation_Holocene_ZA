@@ -9,7 +9,7 @@ editor: visual
 #| warning: false
 
 library(here)
-
+library(ggpubr)
 library(ggplot2)
 library(scales)
 library(data.table)
@@ -27,90 +27,10 @@ library(sf)
 
 library(gt)
 library(gtsummary)
-<<<<<<< HEAD
 
-```
-
-# Load calibrated radiocarbon data
-=======
-```
-
-# Rainfall Zones
-
-```{r}
-# 1. Download monthly precipitation data for South Africa (ISO code: ZAF)
-# This returns a SpatRaster with 12 layers (January = 1, ..., December = 12)
-global_clim <- geodata::worldclim_global(
-  var = "prec", 
-  res = 10, 
-  path = "data/"
-)
-
-southern_africa_extent <- terra::ext(10, 41, -35, -10)
-sa_precip <- terra::crop(global_clim, southern_africa_extent)
-
-# 2. Sum the rainfall for the distinct seasonal periods
-# Winter: April (4) to September (9)
-winter_months <- sa_precip[[4:9]]
-winter_total  <- sum(winter_months)
-
-# Summer: October (10) to March (3)
-# Note: WorldClim layers are stacked Jan-Dec, so we grab Oct-Dec and Jan-Mar
-summer_months <- sa_precip[[c(10, 11, 12, 1, 2, 3)]]
-summer_total  <- sum(summer_months)
-
-# Total Annual Precipitation (MAP)
-annual_total <- sum(sa_precip)
-
-# 3. Calculate the percentage of annual rainfall that occurs in Winter
-winter_pct <- (winter_total / annual_total) * 100
-
-
-# 4. Classify into Winter, Summer, and Year-Round Regimes
-# Standard climatological rule-of-thumb:
-# - Winter Zone: > 60% of rain falls in winter (Apr-Sep)
-# - Summer Zone: < 35% of rain falls in winter (meaning > 65% falls in summer)
-# - Year-Round Zone: Balanced distribution (between 35% and 60% winter rain)
-classify_matrix <- matrix(c(
-  0,  35, 1,   # Zone 1: Summer Rainfall Zone (SRZ)
-  35,  60, 2,   # Zone 2: Year-Round Rainfall Zone (YRZ)
-  60, 100, 3    # Zone 3: Winter Rainfall Zone (WRZ)
-), ncol = 3, byrow = TRUE)
-
-sa_zones_raster <- classify(winter_pct, classify_matrix, right = FALSE)
-names(sa_zones_raster) <- "Seasonality_Zone"
-
-# 5. Convert classified raster cells into clean Vector Polygon Boundaries
-sa_zones_poly <- as.polygons(sa_zones_raster, aggregate = TRUE)
-
-# 6. Convert to an sf object for mapping and attribute labeling
-sa_zones_sf <- st_as_sf(sa_zones_poly)
-
-
-# Apply descriptive factors
-sa_zones_sf$Zone_Name <- factor(sa_zones_sf$Seasonality_Zone,
-                                ordered = TRUE,
-                                levels = c(1, 2, 3),
-                                labels = c("S", 
-                                           "Y", 
-                                           "W"))
-
-# 7. Map the finalized zone boundaries
-ggplot(data = sa_zones_sf) +
-  geom_sf(aes(fill = Zone_Name), color = "white", size = 0.1) +
-  scale_fill_manual(values = c("#f39c12", "#2ecc71", "#3498db"), 
-                    name = "Rainfall Seasonality") +
-  theme_minimal() +
-  labs(title = "Calculated Rainfall Seasonality Zones of South Africa",
-       subtitle = "Generated dynamically via WorldClim monthly baselines",
-       caption = "Summer: Oct-Mar | Winter: Apr-Sep")
-
-# 8. Export the boundaries to your local GIS working folder
-st_write(sa_zones_sf, "SA_Seasonality_Zones.shp", delete_layer = TRUE)
 ```
 
 # Load Data
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
 
 ```{r}
 #| message: false
@@ -120,683 +40,63 @@ st_write(sa_zones_sf, "SA_Seasonality_Zones.shp", delete_layer = TRUE)
 dir <- here::here()
 # import the OLE script
 source('OLE.R')
+source('seed_management.R')
+
+# register the first seed
+get_seed()
 
 sard <- read_csv(paste0(dir, '/data/raw_c14/SARD_Mar2021_14C.csv')) %>%
-  filter(Species != "Homo sapiens" | is.na(Species)) %>%
-  select(Site, `Lab ID`, RFZ, `Material dated`, Date, Uncertainty,
-<<<<<<< HEAD
-         `Archaeological Sub-chronology`, DecdegS, DecdegE, 
+  filter(Species != "Homo sapiens" | is.na(Species)) |>
+  select(`Lab ID`,`Material dated`, Date, Uncertainty,
+         `Archaeological Sub-chronology`,
          `Stratigraphic context`) |>
-=======
-         `Archaeological Sub-chronology`, DecdegS, DecdegE) |>
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
   rename(labnr = `Lab ID`, c14age = Date, c14std = Uncertainty,
-         Industry = `Archaeological Sub-chronology`) %>%
+         Industry = `Archaeological Sub-chronology`) |>
   mutate(c14age = as.numeric(c14age),
          c14std = as.numeric(c14std),
          
          Industry = ifelse(Industry == 'ELSA/transitional', 'ELSA', Industry),
          
-<<<<<<< HEAD
          Industry = ifelse(Industry == 'Ceramic LSA', 'Ceramic Final LSA', 
                            Industry))
-=======
-         Industry = ifelse(Industry == 'Ceramic LSA', 'Final LSA', Industry))
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-svenja <- rbind(df_elsa, df_oak, df_rob) %>%
-  filter(!is.na(Site)) %>%
-  rename(labnr = Sample, c14age = `Age (BP)`, c14std = 'Error')  %>%
-  mutate(Site = ifelse(str_detect(Site, 'Ntloana'), 'Ntloana Tšoana', Site),
-         Site = ifelse(Site == 'Heuningneskrans', 'Heuningsneskrans', Site),
-         Site = ifelse(Site == 'Bushman Rockshelter', 'Bushman Rock  Shelter',
-                       Site),
-         Site = ifelse(str_detect(Site, 'Canteen'), 'Canteen Kopje', Site),
-         Site = ifelse(Site == 'Grassridge Rockshelter', 'Grassridge', Site),
-         Site = ifelse(Site == 'Matjes River Rockshelter', 'Matjies River',
-                        Site),
-         Site = ifelse(Site == 'Siphiso Shelter', 'Siphiso', Site))
-```
-
-```{r}
-# 2. Convert the data frame into an sf spatial object
-# WGS84 (EPSG: 4326) is the standard projection for GPS coordinates
-sard_sf <- st_as_sf(sard %>% filter(!is.na(DecdegE)),
-                         coords = c("DecdegE", "DecdegS"), crs = 4326)
-
-# 3. Match projections
-# Your rainfall boundaries and points MUST be in the exact same projection
-sa_zones_sf <- st_transform(sa_zones_sf, crs = st_crs(sard_sf))
-
-# 4. Perform a Spatial Join
-# This assigns all attributes from 'sa_zones_sf' to the intersecting points
-points_with_zones_sf <- st_join(sard_sf, sa_zones_sf, join = st_intersects)
-
-# 5. (Optional) Convert back to a regular data frame if you don't need the geometry anymore
-final_df <- points_with_zones_sf %>%
-  mutate(
-    lon = st_coordinates(.)[,1],
-    lat = st_coordinates(.)[,2]
-  ) %>%
-  st_drop_geometry()
-
-#############################
-#############################
-# These sites are absent from SARD and do not have coordinates yet
-revised_coord <- 
-  tibble(
-    Site = c('Klipdrift Cave', 'Erfkroon', 'Malony\'s Kloof A',
-             'Ga-Mohana Hill North', 'Grootvloer',
-             'Mertenhof'), # closest to Klein Kliphuis
-    DecdegS = c(-34.451605, -28.868, -28.37409, -28.868, -29.984,
-                -22.9),
-    DecdegE = c(20.724303, 25.594, 24.16462, 25.594, 20.522,
-                18.9)
-  )
 
 
-revised_sf <- st_as_sf(revised_coord %>% filter(!is.na(DecdegE)),
-                    coords = c("DecdegE", "DecdegS"), crs = 4326)
-
-revised_zones_sf <- st_transform(sa_zones_sf, crs = st_crs(revised_sf))
-
-
-points_with_zones_sf <- st_join(revised_sf, revised_zones_sf, join = st_intersects)
-
-
-revised_df <- points_with_zones_sf %>%
-  mutate(
-    lon = st_coordinates(.)[,1],
-    lat = st_coordinates(.)[,2]
-  ) %>%
-  st_drop_geometry()
-```
-
-```{r}
-ggplot(data = sa_zones_sf) +
-  geom_sf(aes(fill = Zone_Name), color = "white", size = 0.1) +
-  scale_fill_manual(values = c("#f39c12", "#2ecc71", "#3498db"), 
-                    name = "Rainfall Seasonality") +
-  geom_sf(data = points_with_zones_sf) +
-  theme_minimal() +
-  labs(title = "Calculated Rainfall Seasonality Zones of South Africa",
-       subtitle = "Generated dynamically via WorldClim monthly baselines",
-       caption = "Summer: Oct-Mar | Winter: Apr-Sep")
-
-```
-
-```{r}
-
-df <- final_df %>%
-  full_join(svenja, relationship = 'many-to-many') %>%
-  filter(c14age > 500, c14age < 30000) %>%
-  distinct(labnr, .keep_all = TRUE) %>%
-  mutate(Zone_Name = as.character(Zone_Name),
-         Zone_Name = ifelse(is.na(Zone_Name), RFZ, Zone_Name),
-         Zone_Name = ifelse(Site == 'Canteen Kopje', 'S', Zone_Name), # from SARD
-         
-         # From the revised coordinates above
-         Zone_Name = ifelse(Site == 'Klipdrift Cave', 'Y', Zone_Name),
-         Zone_Name = ifelse(Site == 'Erfkroon', 'Y', Zone_Name),
-         Zone_Name = ifelse(Site == 'Malony\'s Kloof A', 'S', Zone_Name),
-         Zone_Name = ifelse(Site == 'Ga-Mohana Hill North', 'S', Zone_Name),
-         Zone_Name = ifelse(Site == 'Grootvloer', 'S', Zone_Name),
-         Zone_Name = ifelse(Site == 'Mertenhof', 'S', Zone_Name)
-         ) %>%
-  select(c(Site:Zone_Name), -Seasonality_Zone) %>%
-  group_by(Site) %>%
-  fill(Zone_Name, .direction = "downup") %>%
-  ungroup()
-
-robberg_cal <- read_csv(paste0(dir, 
-                               '/data/processed_c14/unmodelled/Robberg_unmod.csv')) %>%
+robberg <- read_csv(paste0(dir, 
+                           '/data/processed_c14/unmodelled/Robberg_unmod.csv'))%>%
   mutate(Culture = 'Robberg')
-oakhurst_cal <- read_csv(paste0(dir, 
-                                '/data/processed_c14/unmodelled/Oakhurst_unmod.csv')) %>%
+
+oakhurst <- read_csv(paste0(dir, 
+                           '/data/processed_c14/unmodelled/oakhurst_unmod.csv'))%>%
   mutate(Culture = 'Oakhurst')
-wilton_cal <- read_csv(paste0(dir, 
-                              '/data/processed_c14/unmodelled/wilton_unmod.csv')) %>%
+
+wilton <- read_csv(paste0(dir, 
+                           '/data/processed_c14/unmodelled/wilton_unmod.csv'))%>%
   mutate(Culture = 'Wilton')
-final_cal <- read_csv(paste0(dir, 
-                             '/data/processed_c14/unmodelled/final_lsa_unmod.csv')) %>%
+
+final_lsa <- read_csv(paste0(dir, 
+                           '/data/processed_c14/unmodelled/final_LSA_unmod.csv'))%>%
   mutate(Culture = 'Final LSA')
 
-cal_dates <- rbind(robberg_cal, oakhurst_cal, wilton_cal, final_cal) %>%
-  rename(calAgeBP = mean,
-         Zone_Name = RFZ)
-
-dates_merge <- cal_dates %>%
-  left_join(sard %>% select(labnr, `Stratigraphic context`), by = 'labnr')
-```
-
-## Test scripts
-
-### Regional
-
-```{r}
-svenja_cal <- read_csv(paste0(dir, '/data/OLE_dataset.csv'))
 
 
-<<<<<<< HEAD
 
-Dataset <- svenja_cal %>%
-  filter(Culture == 'Robberg', Phase == 'Start')
-=======
-terr_bins <- binPrep(za_terr$Site, ages = za_terr_cal, h = 250)
-
-# filter by marine material and apply marien curve and offset
-za_marine <- df |>
-  filter(`Material dated` %in% c('Marine shell', 'marine shell',
-                         'marine other')) |>
-  drop_na(c14age, c14std)
-
-za_marine_cal <- rcarbon::calibrate(za_marine$c14age, 
-                                    za_marine$c14std,
-                                    calCurves = rep('marine20',
-                                                    length(za_marine$labnr)),
-                                    resOffset = rep(146, length(za_marine$labnr)),
-                                    resErrors = rep(85, length(za_marine$labnr)),
-                                    ids = za_marine$labnr)
-
-marine_bins <- binPrep(za_marine$Site, ages = za_marine_cal, h = 250)
-
-# combine data
-df_cal <- rcarbon::combine(za_terr_cal, za_marine_cal) |> 
-  as_tibble() |>
-  unnest(grids)
-```
-
-```{r}
-df_ole <- tibble(
-  labnr = df_cal$metadata$DateID,
-  calBP = df_cal$calBP,
-  PrDens = df_cal$PrDens
-) |>
-  group_by(labnr) |>
-  summarize(
-    median_calBP = median(calBP),
-    sd_calBP = sd(calBP)
-  ) |>
-
-  right_join(
-    df, by = 'labnr'
-  ) |>
-  filter(
-    !is.na(Industry)
-  ) 
-
-
-# Exdport the separate radiocxarbon dates for Oxcal Input
-write_csv(df_ole, 'c14age.csv')
-```
-
-```{r}
-beginning_dates <- df_ole %>%
-  group_by(Industry, Zone_Name) %>%
-  slice_max(
-      median_calBP,
-      n = nrow(df),
-      with_ties = FALSE
-    ) %>%
-  mutate(Phase = 'Start') %>%
-  rename(Culture = Industry, calAgeBP = median_calBP)
-
-elsa_beginning <- beginning_dates %>%
-  filter(Culture == 'ELSA') %>%
-  arrange(desc(calAgeBP)) %>%
-  distinct(Site, .keep_all = TRUE)
-
-robberg_beginning <- beginning_dates %>%
-  filter(Culture == 'Robberg') %>%
-  arrange(desc(calAgeBP)) %>%
-  distinct(Site, .keep_all = TRUE)
-
-oakhurst_beginning <- beginning_dates %>%
-  filter(Culture == 'Oakhurst') %>%
-  arrange(desc(calAgeBP)) %>%
-  distinct(Site, .keep_all = TRUE)
+dates_merge <- rbind(robberg, oakhurst, wilton, final_lsa) %>%
+  left_join(sard, by = 'labnr') 
   
-wilton_beginning <- beginning_dates %>%
-  filter(Culture == 'Wilton') %>%
-  arrange(desc(calAgeBP)) %>%
-  distinct(Site, .keep_all = TRUE)
 
-finalLSA_beginning <- beginning_dates %>%
-  filter(Culture == 'Final LSA') %>%
-  arrange(desc(calAgeBP)) %>%
-  distinct(Site, .keep_all = TRUE)
 
+# read in test data
+ole_df <- read_csv(paste0(dir, '/data/OLE_dataset.csv')) %>%
+  filter(Culture %in% c('Robberg', 'Oakhurst'))
 
-ending_dates <- df_ole %>%
-  group_by(Industry) %>%
-  slice_min(
-      median_calBP,
-      n = nrow(df),
-      with_ties = FALSE
-    ) |>
-  mutate(Phase = 'End') |>
-  rename(Culture = Industry, calAgeBP = median_calBP)
+ole_df_w <- read_csv(paste0(dir, '/data/OLE_dataset_w.csv')) %>%
+  filter(Culture %in% c('Robberg', 'Oakhurst'))
 
+ole_df_y <- read_csv(paste0(dir, '/data/OLE_dataset_y.csv')) %>%
+  filter(Culture %in% c('Robberg', 'Oakhurst'))
 
-elsa_end <- ending_dates %>%
-  filter(Culture == 'ELSA') %>%
-  arrange(calAgeBP) %>%
-  distinct(Site, .keep_all = TRUE) 
-
-robberg_end <- ending_dates %>%
-  filter(Culture == 'Robberg') %>%
-  arrange(calAgeBP) %>%
-  distinct(Site, .keep_all = TRUE)
-
-oakhurst_end <- ending_dates %>%
-  filter(Culture == 'Oakhurst') %>%
-  arrange(calAgeBP) %>%
-  distinct(Site, .keep_all = TRUE) 
-
-wilton_end <- ending_dates %>%
-  filter(Culture == 'Wilton') %>%
-  arrange(calAgeBP) %>%
-  distinct(Site, .keep_all = TRUE) 
-
-finalLSA_end <- ending_dates %>%
-  filter(Culture == 'Final LSA') %>%
-  arrange(calAgeBP) %>%
-  distinct(Site, .keep_all = TRUE) 
-
-
-boundary_dates <- rbind(rbind(robberg_beginning, oakhurst_beginning,
-                              wilton_beginning, finalLSA_beginning,
-                              elsa_beginning),
-                        
-                        rbind(robberg_end, oakhurst_end,
-                              wilton_end, finalLSA_end,
-                              elsa_end)) %>%
-  
-  arrange(Culture, Zone_Name, desc(calAgeBP))
-
-```
-
-# OLE script
-
-```{r}
-## Function to perform OLE calculations:
-## custom_OLE_fun is based one the OLE.fun of the sExtinct package but designed as one-tailed test, 
-## with CIupper as the upper bound of the model's 1-α confidence interval and α = 0.05. 
-custom_OLE_fun <- function(dd, alpha) {
-  dd <- subset(dd, dd[, 2] > 0)
-  sights <- rev(sort(dd[, 1]))
-  k <- length(sights)
-  v <- (1 / (k - 1)) * sum(log((sights[1] - sights[k]) / (sights[1] - sights[2:(k - 1)])))
-  e <- matrix(rep(1, k), ncol = 1)
-  SU <- (-log(alpha) / length(sights))^-v  
-  myfun <- function(i, j, v) {
-    (gamma(2 * v + i) * gamma(v + j)) / (gamma(v + i) * gamma(j))
-  }
-  lambda <- outer(1:k, 1:k, myfun, v = v)
-  lambda <- ifelse(lower.tri(lambda), lambda, t(lambda))
-  a <- as.vector(solve(t(e) %*% solve(lambda) %*% e)) * solve(lambda) %*% e
-  upperCI <- max(sights) + ((max(sights) - min(sights)) / (SU - 1))  
-  extest <- sum(t(a) %*% sights)
-  res <- data.frame(Estimate = extest, upperCI = upperCI)  
-  return(res)
-}
-
-
-## Function to estimate the extinction time (end of an industry) from resampling:
-## A resampling procedure (n = 10,000 iterations) is incorporated within the function to account for dating uncertainty by drawing random samples 
-## from a normal distribution defined by the mean age and standard deviation of each dated context.
-T_extinction <- function(x) 
-{
-  Output_TE <- data.frame("Estimate" = c(NA),
-                          "upperCI" = c(NA))
-  set.seed(123)
-  for(i in 1:10000) {                                          
-    n <- 1
-    func1 <- function(x) rnorm(n, mean = x[1], sd = x[2])
-    df<-apply(Dataset[,2:3], 1, FUN = func1)
-    df<-as.data.frame(df)
-    df <- df[with(df, order(-df)), ]
-    df<-as.data.frame(df * -1)
-    names(df)[names(df) == "df"] <- "years"
-    df$sightings<-1
-    OLE<-custom_OLE_fun(df, alpha=0.05)
-    Output_TE[nrow(Output_TE) + 1,] <- c(OLE$Estimate, OLE$upperCI)
-    
-  }
-  
-  #print(mean(Output_TE$Estimate, na.rm=TRUE))
-  #print(mean(Output_TE$upperCI, na.rm=TRUE))
-  
-  Output_TE <-na.omit(Output_TE)
-  Output_TE$Cul <- "x"
-  
-  Output_TE$Estimate<- Output_TE$Estimate * -1
-  
-  Output_TE <- as.data.table(Output_TE)
-  write.csv(Output_TE, file = "Results.csv", sep = ",")
-  return(Output_TE)
-}
-
-
-## Function to estimate the origin time (start of an industry) from resampling:
-## A resampling procedure (n = 10,000 iterations) is incorporated within the function to account for dating uncertainty by drawing random samples 
-## from a normal distribution defined by the mean age and standard deviation of each dated context.
-T_origin <- function(x) 
-{
-  Output_O <- data.frame("Estimate" = c(NA),
-                         "upperCI" = c(NA))
-  
-  set.seed(123)
-  for(i in 1:10000) {                                          
-    n <- 1
-    func1 <- function(x) rnorm(n, mean = x[1], sd = x[2])
-    df<-apply(Dataset[,2:3], 1, FUN = func1)
-    df<-as.data.frame(df)
-    df <- df[with(df, order(-df)), ]
-    df<-as.data.frame(df)
-    names(df)[names(df) == "df"] <- "years"
-    df$sightings<-1
-    OLE<-custom_OLE_fun(df, alpha=0.05)
-    Output_O[nrow(Output_O) + 1,] <- c(OLE$Estimate, OLE$upperCI)
-    
-  }
-  
-  #print(mean(Output_O$Estimate, na.rm=TRUE))
-  #print(mean(Output_O$upperCI, na.rm=TRUE))
-  
-  Output_O <-na.omit(Output_O)
-  Output_O$Cul <- "x"
-  
-  Output_O <- as.data.table(Output_O)
-  write.csv(Output_O, file = "Results.csv", sep = ",")
-  return(Output_O)
-}
-```
-
-## ELSA
-
-### Regional
-
-```{r}
-Dataset <- boundary_dates %>%
-  filter(Culture == 'ELSA') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-## Prepare dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
-CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
-CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
-CRE_Dataset_Oakhurst_Start$sightings<-1
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_origin()
-
-<<<<<<< HEAD
-rob_start <- tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'))
-
-Dataset <- svenja_cal %>%
-  filter(Culture == 'Robberg', Phase == 'End')
-
-## Prepare Dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_extinction()
-
-rob_end <- tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'))
-```
-
-### Rainfall zone
-
-```{r}
-svenja_cal_s <- read_csv(paste0(dir, '/data/OLE_dataset_YRZ.csv'))
-
-
-
-Dataset <- svenja_cal %>%
-  filter(Culture == 'Robberg', Phase == 'Start')
-
-## Prepare dataset for OLE and compute Central Range Estimates:
-=======
-elsa_start <- tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
-         RFZ = 'ZA')
-
-
-Dataset <- boundary_dates %>%
-  filter(Culture == 'ELSA') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(calAgeBP) %>%
-  head(10)
-
-## Prepare Dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_extinction()
-
-elsa_end <- tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
-         RFZ = 'ZA')
-```
-
-### Rainfall Zones
-
-```{r}
-# Summer Rainfall Zone
-Dataset <- boundary_dates %>%
-  filter(Culture == 'ELSA', Zone_Name == 'S') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
-CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
-CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
-CRE_Dataset_Oakhurst_Start$sightings<-1
-<<<<<<< HEAD
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_origin()
-
-rob_start <- tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'))
-
-Dataset <- svenja_cal %>%
-  filter(Culture == 'Robberg', Phase == 'End')
-
-## Prepare Dataset for OLE and compute Central Range Estimates:
-=======
-custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
-
-tmp <- T_origin()
-
-elsa_start_s <- tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
-         RFZ = unique(Dataset$Zone_Name))
-
-
-#################################
-####### ENDING DATES ############
-Dataset <- boundary_dates %>%
-  filter(Culture == 'ELSA', Zone_Name == 'S') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(calAgeBP) %>%
-  head(10)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-<<<<<<< HEAD
-=======
-
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_extinction()
-
-<<<<<<< HEAD
-rob_end <- tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'))
-=======
-elsa_end_s <- tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
-         RFZ = unique(Dataset$Zone_Name))
-
-###########################################
-######## Winter Rainfall Zone #############
-Dataset <- boundary_dates %>%
-  filter(Culture == 'ELSA', Zone_Name == 'W') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
-
-CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
-CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
-CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
-CRE_Dataset_Oakhurst_Start$sightings<-1
-CRE_Dataset_Oakhurst_Start
-custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
-
-tmp <- T_origin()
-
-elsa_start_w <- tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
-         RFZ = unique(Dataset$Zone_Name))
-
-
-#################################
-####### ENDING DATES ############
-Dataset <- boundary_dates %>%
-  filter(Culture == 'ELSA', Zone_Name == 'W') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(calAgeBP) %>%
-  head(10)
-
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_extinction()
-
-elsa_end_w <- tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
-         RFZ = unique(Dataset$Zone_Name))
-
-###########################################
-######## Year-round Rainfall Zone #############
-Dataset <- boundary_dates %>%
-  filter(Culture == 'ELSA', Zone_Name == 'Y') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
-
-CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
-CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
-CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
-CRE_Dataset_Oakhurst_Start$sightings<-1
-CRE_Dataset_Oakhurst_Start
-custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
-
-tmp <- T_origin()
-
-elsa_start_y <- tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
-         RFZ = unique(Dataset$Zone_Name))
-
-
-#################################
-####### ENDING DATES ############
-Dataset <- boundary_dates %>%
-  filter(Culture == 'ELSA', Zone_Name == 'Y') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(calAgeBP) %>%
-  head(10)
-
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_extinction()
-
-elsa_end_y <- tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
-         RFZ = unique(Dataset$Zone_Name))
-```
-
-```{r}
-elsa_rfz <- rbind(elsa_start, elsa_start_s, elsa_start_w, elsa_start_y,
-                  elsa_end, elsa_end_s, elsa_end_w, elsa_end_y)
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
+ole_df_s <- read_csv(paste0(dir, '/data/OLE_dataset_s.csv')) %>%
+  filter(Culture %in% c('Robberg', 'Oakhurst'))
 ```
 
 ## Robberg
@@ -804,367 +104,138 @@ elsa_rfz <- rbind(elsa_start, elsa_start_s, elsa_start_w, elsa_start_y,
 ### Regional
 
 ```{r}
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Robberg') %>%
-  distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
-  filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
 
-Dataset <- Dataset %>%
-  select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD)
-
-## Prepare dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_Oakhurst_Start <- as.data.frame(Dataset$calAgeBP)
-CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
-CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
-CRE_Dataset_Oakhurst_Start$sightings<-1
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Robberg') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
-
-## Prepare dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
-CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
-CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
-CRE_Dataset_Oakhurst_Start$sightings<-1
-CRE_Dataset_Oakhurst_Start
-custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_origin()
-
-rob_start <- tmp |>
+## ---------------------------------------------------------------------------
+##  Origin
+## ---------------------------------------------------------------------------
+rob_start <- T_origin(ole_df %>%
+                  filter(Phase == 'Start', Culture == 'Robberg') %>%
+                  rename(c14 = calAgeBP, c14std = SD)) %>%
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
+  mutate(Culture = paste0('Robberg', '_', 'Origin'),
          RFZ = 'ZA')
 
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Robberg') %>%
-  distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
-  filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(calAgeBP) %>%
-  head(10)
+rob_start_boot <- T_origin(ole_df %>%
+                               filter(Phase == 'Start', Culture == 'Robberg') %>%
+                               rename(c14 = calAgeBP, c14std = SD))
 
-Dataset <- Dataset %>%
-  select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD)
-
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Robberg') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(calAgeBP) %>%
-  head(10)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-## Prepare Dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-<<<<<<< HEAD
-=======
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_extinction()
-
-rob_end <- tmp |>
+## ---------------------------------------------------------------------------
+##  Termination
+## ---------------------------------------------------------------------------
+rob_end <- T_extinction(ole_df %>%
+                      filter(Phase == 'End', Culture == 'Robberg') %>%
+                      rename(c14 = calAgeBP, c14std = SD)) %>%
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
+  mutate(Culture = paste0('Robberg', '_', 'Termination'),
          RFZ = 'ZA')
+
+rob_end_boot <- T_origin(ole_df %>%
+                               filter(Phase == 'End', Culture == 'Robberg') %>%
+                               rename(c14 = calAgeBP, c14std = SD))
 ```
 
 ### Rainfall Zones
 
 ```{r}
-# Summer Rainfall Zone
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Robberg', Zone_Name == 'S') %>%
-  distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
-  filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
-
-Dataset <- Dataset %>%
-  select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD, 
-         Zone_Name = Zone_Name)
-
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Robberg', Zone_Name == 'S') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
-CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
-CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
-CRE_Dataset_Oakhurst_Start$sightings<-1
-<<<<<<< HEAD
-=======
-custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-tmp <- T_origin()
-
-rob_start_s <- tmp |>
+## ---------------------------------------------------------------------------
+##  Origin
+## ---------------------------------------------------------------------------
+rob_start_s <- T_origin(ole_df_s %>%
+                          filter(Phase == 'Start', Culture == 'Robberg') %>%
+                          rename(c14 = calAgeBP, c14std = SD)) %>%
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
-         RFZ = unique(Dataset$Zone_Name))
+  mutate(Culture = paste0('Robberg', '_', 'Origin'),
+         RFZ = 'S')
 
+rob_start_s_boot <- T_origin(ole_df_s %>%
+                               filter(Phase == 'Start', Culture == 'Robberg') %>%
+                               rename(c14 = calAgeBP, c14std = SD))
 
-#################################
-####### ENDING DATES ############
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Robberg', Zone_Name == 'S') %>%
-  distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
-  filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(calAgeBP) %>%
-  head(10)
-
-Dataset <- Dataset %>%
-  select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD, 
-         Zone_Name = Zone_Name)
-
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Robberg', Zone_Name == 'S') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(calAgeBP) %>%
-  head(10)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-CRE_Dataset_Robberg_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_Robberg_End <- CRE_Dataset_Robberg_End[order(-CRE_Dataset_Robberg_End[,1]), ]
-CRE_Dataset_Robberg_End<- as.data.frame(CRE_Dataset_Robberg_End)
-CRE_Dataset_Robberg_End$sightings<-1
-
-<<<<<<< HEAD
-=======
-custom_OLE_fun(CRE_Dataset_Robberg_End, alpha=0.05)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-## Apply T_extinction with resampling to the Robberg End dataset:
-tmp <- T_extinction()
-
-rob_end_s <- tmp |>
+#########################################
+rob_start_w <- T_origin(ole_df_w %>%
+                          filter(Phase == 'Start', Culture == 'Robberg') %>%
+                          rename(c14 = calAgeBP, c14std = SD)) %>%
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
-         RFZ = unique(Dataset$Zone_Name))
+  mutate(Culture = paste0('Robberg', '_', 'Origin'),
+         RFZ = 'W')
 
-###########################################
-######## Winter Rainfall Zone #############
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Robberg', Zone_Name == 'W') %>%
-  distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
-  filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
+rob_start_w_boot <- T_origin(ole_df_w %>%
+                               filter(Phase == 'Start', Culture == 'Robberg') %>%
+                               rename(c14 = calAgeBP, c14std = SD))
 
-Dataset <- Dataset %>%
-  select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD, 
-         Zone_Name = Zone_Name)
-
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Robberg', Zone_Name == 'W') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
-CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
-CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
-CRE_Dataset_Oakhurst_Start$sightings<-1
-<<<<<<< HEAD
-=======
-CRE_Dataset_Oakhurst_Start
-custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-tmp <- T_origin()
-
-rob_start_w <- tmp |>
+#########################################
+rob_start_y <- T_origin(ole_df_y %>%
+                          filter(Phase == 'Start', Culture == 'Robberg') %>%
+                          rename(c14 = calAgeBP, c14std = SD)) %>%
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
-         RFZ = unique(Dataset$Zone_Name))
+  mutate(Culture = paste0('Robberg', '_', 'Origin'),
+         RFZ = 'Y')
 
+rob_start_y_boot <- T_origin(ole_df_y %>%
+                             filter(Phase == 'Start', Culture == 'Robberg') %>%
+                             rename(c14 = calAgeBP, c14std = SD))
 
-#################################
-####### ENDING DATES ############
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Robberg', Zone_Name == 'W') %>%
-  distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
-  filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(calAgeBP) %>%
-  head(10)
-
-Dataset <- Dataset %>%
-  select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD, 
-         Zone_Name = Zone_Name)
-
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Robberg', Zone_Name == 'W') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(calAgeBP) %>%
-  head(10)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-CRE_Dataset_Robberg_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_Robberg_End <- CRE_Dataset_Robberg_End[order(-CRE_Dataset_Robberg_End[,1]), ]
-CRE_Dataset_Robberg_End<- as.data.frame(CRE_Dataset_Robberg_End)
-CRE_Dataset_Robberg_End$sightings<-1
-
-<<<<<<< HEAD
-=======
-custom_OLE_fun(CRE_Dataset_Robberg_End, alpha=0.05)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-## Apply T_extinction with resampling to the Robberg End dataset:
-tmp <- T_extinction()
-
-rob_end_w <- tmp |>
+## ---------------------------------------------------------------------------
+##  Termination
+## ---------------------------------------------------------------------------
+rob_end_s <- T_extinction(ole_df_s %>%
+                          filter(Phase == 'End', Culture == 'Robberg') %>%
+                          rename(c14 = calAgeBP, c14std = SD)) %>%
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
-         RFZ = unique(Dataset$Zone_Name))
+  mutate(Culture = paste0('Robberg', '_', 'Termination'),
+         RFZ = 'S')
 
-###########################################
-######## Year-round Rainfall Zone #############
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Robberg', Zone_Name == 'Y') %>%
-  distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
-  filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
+rob_end_s_boot <- T_origin(ole_df_s %>%
+                             filter(Phase == 'End', Culture == 'Robberg') %>%
+                             rename(c14 = calAgeBP, c14std = SD))
 
-Dataset <- Dataset %>%
-  select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD, 
-         Zone_Name = Zone_Name)
-
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Robberg', Zone_Name == 'Y') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
-CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
-CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
-CRE_Dataset_Oakhurst_Start$sightings<-1
-<<<<<<< HEAD
-=======
-CRE_Dataset_Oakhurst_Start
-custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-tmp <- T_origin()
-
-rob_start_y <- tmp |>
+#########################################
+rob_end_w <- T_extinction(ole_df_w %>%
+                        filter(Phase == 'End', Culture == 'Robberg') %>%
+                        rename(c14 = calAgeBP, c14std = SD)) %>%
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
-         RFZ = unique(Dataset$Zone_Name))
+  mutate(Culture = paste0('Robberg', '_', 'Termination'),
+         RFZ = 'W')
+
+rob_end_w_boot <- T_origin(ole_df_w %>%
+                             filter(Phase == 'End', Culture == 'Robberg') %>%
+                             rename(c14 = calAgeBP, c14std = SD))
 
 
-#################################
-####### ENDING DATES ############
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Robberg', Zone_Name == 'Y') %>%
-  distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
-  filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(calAgeBP) %>%
-  head(10)
-
-Dataset <- Dataset %>%
-  select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD, 
-         Zone_Name = Zone_Name)
-
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Robberg', Zone_Name == 'Y') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(calAgeBP) %>%
-  head(10)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-CRE_Dataset_Robberg_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_Robberg_End <- CRE_Dataset_Robberg_End[order(-CRE_Dataset_Robberg_End[,1]), ]
-CRE_Dataset_Robberg_End<- as.data.frame(CRE_Dataset_Robberg_End)
-CRE_Dataset_Robberg_End$sightings<-1
-
-<<<<<<< HEAD
-=======
-custom_OLE_fun(CRE_Dataset_Robberg_End, alpha=0.05)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-## Apply T_extinction with resampling to the Robberg End dataset:
-tmp <- T_extinction()
-
-rob_end_y <- tmp |>
+#########################################
+rob_end_y <- T_extinction(ole_df_y %>%
+                        filter(Phase == 'End', Culture == 'Robberg') %>%
+                        rename(c14 = calAgeBP, c14std = SD)) %>%
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
-         RFZ = unique(Dataset$Zone_Name))
+  mutate(Culture = paste0('Robberg', '_', 'Termination'),
+         RFZ = 'Y')
+
+rob_end_y_boot <- T_origin(ole_df_y %>%
+                               filter(Phase == 'End', Culture == 'Robberg') %>%
+                               rename(c14 = calAgeBP, c14std = SD))
+
+
 ```
 
 ```{r}
-rob_rfz <- rbind(rob_start, rob_start_s, rob_start_w, rob_start_y,
-                 rob_end, rob_end_s, rob_end_w, rob_end_y)
+rob_rfz <- rbind(rob_start, rob_start_s, rob_start_y, rob_start_w,
+                 rob_end, rob_end_s, rob_end_y, rob_end_w)
 ```
 
 ## Oakhurst
@@ -1172,367 +243,185 @@ rob_rfz <- rbind(rob_start, rob_start_s, rob_start_w, rob_start_y,
 ### Regional
 
 ```{r}
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Oakhurst') %>%
-  distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
-  filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
-
-Dataset <- Dataset %>%
-  select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD, 
-         Zone_Name = Zone_Name)
-
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Oakhurst') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-## Prepare dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
-CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
-CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
-CRE_Dataset_Oakhurst_Start$sightings<-1
-<<<<<<< HEAD
-=======
-CRE_Dataset_Oakhurst_Start
-custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_origin()
-
-oak_start <- tmp |>
+## ---------------------------------------------------------------------------
+##  Origin
+## ---------------------------------------------------------------------------
+oak_start <- T_origin(ole_df %>%
+                      filter(Phase == 'Start', Culture == 'Oakhurst') %>%
+                      rename(c14 = calAgeBP, c14std = SD)) %>%
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
+  mutate(Culture = paste0('Oakhurst', '_', 'Origin'),
          RFZ = 'ZA')
 
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
+oak_start_boot <- T_origin(ole_df %>%
+                            filter(Phase == 'Start', Culture == 'Oakhurst') %>%
+                            rename(c14 = calAgeBP, c14std = SD))
+
+
+## ---------------------------------------------------------------------------
+##  Termination
+## ---------------------------------------------------------------------------
+oakhurst_end <- dates_merge %>%
   filter(Culture == 'Oakhurst') %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(calAgeBP) %>%
-  head(10)
-
-Dataset <- Dataset %>%
+  arrange(mean) %>%
+  head(10) %>%
   select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD, 
-         Zone_Name = Zone_Name)
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Oakhurst') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(calAgeBP) %>%
-  head(10)
+         mean = mean,
+         SD = SD,
+         Site,
+         `Stratigraphic context`) %>%
+  rename(c14 = mean, c14std = SD) %>%
+  mutate(sightings = 1) %>%
+  arrange(c14)
 
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-## Prepare Dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-<<<<<<< HEAD
-=======
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_extinction()
+tmp <- T_extinction(oakhurst_end)
+oak_end_boot <- tmp
 
 oak_end <- tmp |>
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
+  mutate(Culture = paste0('Oakhurst', '_', 'Termination'),
          RFZ = 'ZA')
 ```
 
 ### Rainfall Zones
 
 ```{r}
-# Summer Rainfall Zone
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Oakhurst', Zone_Name == 'S') %>%
-  distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
-  filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
 
-Dataset <- Dataset %>%
-  select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD, 
-         Zone_Name = Zone_Name)
-
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Oakhurst', Zone_Name == 'S') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
-CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
-CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
-CRE_Dataset_Oakhurst_Start$sightings<-1
-<<<<<<< HEAD
-=======
-custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-tmp <- T_origin()
-
-oak_start_s <- tmp |>
+## ---------------------------------------------------------------------------
+##  Origin
+## ---------------------------------------------------------------------------
+oak_start_s <- T_origin(ole_df_s %>%
+                        filter(Phase == 'Start', Culture == 'Oakhurst') %>%
+                        rename(c14 = calAgeBP, c14std = SD)) %>%
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
-         RFZ = unique(Dataset$Zone_Name))
+  mutate(Culture = paste0('Oakhurst', '_', 'Origin'),
+         RFZ = 'S')
 
+oak_start_s_boot <- T_origin(ole_df_s %>%
+                          filter(Phase == 'Start', Culture == 'Oakhurst') %>%
+                          rename(c14 = calAgeBP, c14std = SD))
 
-#################################
-####### ENDING DATES ############
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Oakhurst', Zone_Name == 'S') %>%
+#########################################
+oak_start_w <- T_origin(ole_df_w %>%
+                          filter(Phase == 'Start', Culture == 'Oakhurst') %>%
+                          rename(c14 = calAgeBP, c14std = SD)) %>%
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0('Oakhurst', '_', 'Origin'),
+         RFZ = 'W')
+
+oak_start_w_boot <- T_origin(ole_df_w %>%
+                               filter(Phase == 'Start', Culture == 'Oakhurst') %>%
+                               rename(c14 = calAgeBP, c14std = SD))
+
+#########################################
+oak_start_y <- T_origin(ole_df_y %>%
+                          filter(Phase == 'Start', Culture == 'Oakhurst') %>%
+                          rename(c14 = calAgeBP, c14std = SD)) %>%
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0('Oakhurst', '_', 'Origin'),
+         RFZ = 'Y')
+
+oak_start_y_boot <- T_origin(ole_df_y %>%
+                               filter(Phase == 'Start', Culture == 'Oakhurst') %>%
+                               rename(c14 = calAgeBP, c14std = SD))
+
+## ---------------------------------------------------------------------------
+##  Termination
+## ---------------------------------------------------------------------------
+oakhurst_end <- dates_merge %>%
+  filter(Culture == 'Oakhurst', RFZ == 'S') %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(calAgeBP) %>%
-  head(10)
-
-Dataset <- Dataset %>%
+  arrange(mean) %>%
+  head(10) %>%
   select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD, 
-         Zone_Name = Zone_Name)
+         mean = mean,
+         SD = SD,
+         Site,
+         `Stratigraphic context`) %>%
+  rename(c14 = mean, c14std = SD) %>%
+  mutate(sightings = 1) %>%
+  arrange(c14)
 
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Oakhurst', Zone_Name == 'S') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(calAgeBP) %>%
-  head(10)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-<<<<<<< HEAD
-=======
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_extinction()
+tmp <- T_extinction(oakhurst_end)
+oak_end_s_boot <- tmp
 
 oak_end_s <- tmp |>
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
-         RFZ = unique(Dataset$Zone_Name))
+  mutate(Culture = paste0('Oakhurst', '_', 'Termination'),
+         RFZ = 'S')
 
-###########################################
-######## Winter Rainfall Zone #############
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Oakhurst', Zone_Name == 'W') %>%
+###################################
+oakhurst_end <- dates_merge %>%
+  filter(Culture == 'Oakhurst', RFZ == 'W') %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
-
-Dataset <- Dataset %>%
+  arrange(mean) %>%
+  head(10) %>%
   select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD, 
-         Zone_Name = Zone_Name)
+         mean = mean,
+         SD = SD,
+         Site,
+         `Stratigraphic context`) %>%
+  rename(c14 = mean, c14std = SD) %>%
+  mutate(sightings = 1) %>%
+  arrange(c14)
 
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Oakhurst', Zone_Name == 'W') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
-CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
-CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
-CRE_Dataset_Oakhurst_Start$sightings<-1
-<<<<<<< HEAD
-=======
-CRE_Dataset_Oakhurst_Start
-custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-#tmp <- T_origin()
-# Only two dates for winter rainfall zone
-
-oak_start_w <- tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
-         RFZ = unique(Dataset$Zone_Name))
-
-
-#################################
-####### ENDING DATES ############
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Oakhurst', Zone_Name == 'W') %>%
-  distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
-  filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(calAgeBP) %>%
-  head(10)
-
-Dataset <- Dataset %>%
-  select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD, 
-         Zone_Name = Zone_Name)
-
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Oakhurst', Zone_Name == 'W') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(calAgeBP) %>%
-  head(10)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-<<<<<<< HEAD
-=======
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-#tmp <- T_extinction()
+tmp <- T_extinction(oakhurst_end)
+oak_end_w_boot <- tmp
 
 oak_end_w <- tmp |>
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
-         RFZ = unique(Dataset$Zone_Name))
+  mutate(Culture = paste0('Oakhurst', '_', 'Termination'),
+         RFZ = 'W')
 
-###########################################
-######## Year-round Rainfall Zone #############
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Oakhurst', Zone_Name == 'Y') %>%
+
+###################################
+oakhurst_end <- dates_merge %>%
+  filter(Culture == 'Oakhurst', RFZ == 'Y') %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
-
-Dataset <- Dataset %>%
+  arrange(mean) %>%
+  head(10) %>%
   select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD, 
-         Zone_Name = Zone_Name)
+         mean = mean,
+         SD = SD,
+         Site,
+         `Stratigraphic context`) %>%
+  rename(c14 = mean, c14std = SD) %>%
+  mutate(sightings = 1) %>%
+  arrange(c14)
 
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Oakhurst', Zone_Name == 'Y') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
-CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
-CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
-CRE_Dataset_Oakhurst_Start$sightings<-1
-<<<<<<< HEAD
-=======
-CRE_Dataset_Oakhurst_Start
-custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-tmp <- T_origin()
-
-oak_start_y <- tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
-         RFZ = unique(Dataset$Zone_Name))
-
-
-#################################
-####### ENDING DATES ############
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Oakhurst', Zone_Name == 'Y') %>%
-  distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
-  filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(calAgeBP) %>%
-  head(10)
-
-Dataset <- Dataset %>%
-  select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD, 
-         Zone_Name = Zone_Name)
-
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Oakhurst', Zone_Name == 'Y') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(calAgeBP) %>%
-  head(10)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-<<<<<<< HEAD
-=======
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_extinction()
+tmp <- T_extinction(oakhurst_end)
+oak_end_y_boot <- tmp
 
 oak_end_y <- tmp |>
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
-         RFZ = unique(Dataset$Zone_Name))
+  mutate(Culture = paste0('Oakhurst', '_', 'Termination'),
+         RFZ = 'Y')
 ```
 
 ```{r}
-oak_rfz <- rbind(oak_start, oak_start_s, oak_start_y,
-                 oak_end, oak_end_s, oak_end_y)
+oak_rfz <- rbind(oak_start, oak_start_s, oak_start_y, oak_start_w,
+                 oak_end, oak_end_s, oak_end_y, oak_end_w)
 ```
 
 ## Wilton
@@ -1540,366 +429,233 @@ oak_rfz <- rbind(oak_start, oak_start_s, oak_start_y,
 ### Regional
 
 ```{r}
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
+## ---------------------------------------------------------------------------
+##  Origin
+## ---------------------------------------------------------------------------
+wilton_start <- dates_merge %>%
   filter(Culture == 'Wilton') %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
-
-Dataset <- Dataset %>%
+  arrange(desc(mean)) %>%
+  head(10) %>%
   select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD, 
-         Zone_Name = Zone_Name)
+         mean = mean,
+         SD = SD,
+         Site,
+         `Stratigraphic context`) %>%
+  rename(c14 = mean, c14std = SD) %>%
+  mutate(sightings = 1) %>%
+  arrange(desc(c14))
 
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Wilton') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-## Prepare dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
-CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
-CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
-CRE_Dataset_Oakhurst_Start$sightings<-1
-<<<<<<< HEAD
-=======
-custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_origin()
+tmp <- T_origin(wilton_start)
+wil_start_boot <- tmp
 
 wil_start <- tmp |>
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
+  mutate(Culture = paste0('Wilton', '_', 'Origin'),
          RFZ = 'ZA')
 
-
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
+## ---------------------------------------------------------------------------
+##  Termination
+## ---------------------------------------------------------------------------
+wilton_end <- dates_merge %>%
   filter(Culture == 'Wilton') %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(calAgeBP) %>%
-  head(10)
-
-Dataset <- Dataset %>%
+  arrange(mean) %>%
+  head(10) %>%
   select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD, 
-         Zone_Name = Zone_Name)
+         mean = mean,
+         SD = SD,
+         Site,
+         `Stratigraphic context`) %>%
+  rename(c14 = mean, c14std = SD) %>%
+  mutate(sightings = 1) %>%
+  arrange(c14)
 
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Wilton') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(calAgeBP) %>%
-  head(10)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-## Prepare Dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-<<<<<<< HEAD
-=======
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_extinction()
+tmp <- T_extinction(wilton_end)
+wil_end_boot <- tmp
 
 wil_end <- tmp |>
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
+  mutate(Culture = paste0('Wilton', '_', 'Termination'),
          RFZ = 'ZA')
 ```
 
 ### Rainfall Zones
 
 ```{r}
-# Summer Rainfall Zone
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Wilton', Zone_Name == 'S') %>%
+## ---------------------------------------------------------------------------
+##  Origin
+## ---------------------------------------------------------------------------
+wilton_start <- dates_merge %>%
+  filter(Culture == 'Wilton', RFZ == 'S') %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
-
-Dataset <- Dataset %>%
+  arrange(desc(mean)) %>%
+  head(10) %>%
   select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD, 
-         Zone_Name = Zone_Name)
+         mean = mean,
+         SD = SD,
+         Site,
+         `Stratigraphic context`) %>%
+  rename(c14 = mean, c14std = SD) %>%
+  mutate(sightings = 1) %>%
+  arrange(desc(c14))
 
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Wilton', Zone_Name == 'S') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
-CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
-CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
-CRE_Dataset_Oakhurst_Start$sightings<-1
-<<<<<<< HEAD
-=======
-custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-tmp <- T_origin()
+tmp <- T_origin(wilton_start)
+wil_start_s_boot <- tmp
 
 wil_start_s <- tmp |>
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
-         RFZ = unique(Dataset$Zone_Name))
+  mutate(Culture = paste0('Wilton', '_', 'Origin'),
+         RFZ = 'S')
 
 
-#################################
-####### ENDING DATES ############
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Wilton', Zone_Name == 'S') %>%
+###########################
+wilton_start <- dates_merge %>%
+  filter(Culture == 'Wilton', RFZ == 'W') %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(calAgeBP) %>%
-  head(10)
-
-Dataset <- Dataset %>%
+  arrange(desc(mean)) %>%
+  head(10) %>%
   select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD, 
-         Zone_Name = Zone_Name)
+         mean = mean,
+         SD = SD,
+         Site,
+         `Stratigraphic context`) %>%
+  rename(c14 = mean, c14std = SD) %>%
+  mutate(sightings = 1) %>%
+  arrange(desc(c14))
 
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Wilton', Zone_Name == 'S') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(calAgeBP) %>%
-  head(10)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-<<<<<<< HEAD
-=======
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_extinction()
-
-wil_end_s <- tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
-         RFZ = unique(Dataset$Zone_Name))
-
-###########################################
-######## Winter Rainfall Zone #############
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Wilton', Zone_Name == 'W') %>%
-  distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
-  filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
-
-Dataset <- Dataset %>%
-  select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD, 
-         Zone_Name = Zone_Name)
-
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Wilton', Zone_Name == 'W') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
-CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
-CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
-CRE_Dataset_Oakhurst_Start$sightings<-1
-<<<<<<< HEAD
-=======
-CRE_Dataset_Oakhurst_Start
-custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-# Only two observations
-#tmp <- T_origin()
+tmp <- T_origin(wilton_start)
+wil_start_w_boot <- tmp
 
 wil_start_w <- tmp |>
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
-         RFZ = unique(Dataset$Zone_Name))
+  mutate(Culture = paste0('Wilton', '_', 'Origin'),
+         RFZ = 'W')
 
 
-#################################
-####### ENDING DATES ############
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Wilton', Zone_Name == 'W') %>%
+###########################
+wilton_start <- dates_merge %>%
+  filter(Culture == 'Wilton', RFZ == 'Y') %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(calAgeBP) %>%
-  head(10)
-
-Dataset <- Dataset %>%
+  arrange(desc(mean)) %>%
+  head(10) %>%
   select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD, 
-         Zone_Name = Zone_Name)
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Wilton', Zone_Name == 'W') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(calAgeBP) %>%
-  head(10)
+         mean = mean,
+         SD = SD,
+         Site,
+         `Stratigraphic context`) %>%
+  rename(c14 = mean, c14std = SD) %>%
+  mutate(sightings = 1) %>%
+  arrange(desc(c14))
 
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
-
-<<<<<<< HEAD
-=======
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-#tmp <- T_extinction()
-
-wil_end_w <- tmp |>
-  summarise(median = median(Estimate),
-            upr = quantile(Estimate, 0.975),
-            lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
-         RFZ = unique(Dataset$Zone_Name))
-
-###########################################
-######## Year-round Rainfall Zone #############
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Wilton', Zone_Name == 'Y') %>%
-  distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
-  filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
-
-Dataset <- Dataset %>%
-  select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD, 
-         Zone_Name = Zone_Name)
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Wilton', Zone_Name == 'Y') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
-CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
-CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
-CRE_Dataset_Oakhurst_Start$sightings<-1
-<<<<<<< HEAD
-=======
-CRE_Dataset_Oakhurst_Start
-custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-tmp <- T_origin()
+tmp <- T_origin(wilton_start)
+wil_start_y_boot <- tmp
 
 wil_start_y <- tmp |>
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
-         RFZ = unique(Dataset$Zone_Name))
+  mutate(Culture = paste0('Wilton', '_', 'Origin'),
+         RFZ = 'Y')
 
-
-#################################
-####### ENDING DATES ############
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Wilton', Zone_Name == 'Y') %>%
+## ---------------------------------------------------------------------------
+##  Termination
+## ---------------------------------------------------------------------------
+wilton_end <- dates_merge %>%
+  filter(Culture == 'Wilton', RFZ == 'S') %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(calAgeBP) %>%
-  head(10)
-
-Dataset <- Dataset %>%
+  arrange(mean) %>%
+  head(10) %>%
   select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD, 
-         Zone_Name = Zone_Name)
+         mean = mean,
+         SD = SD,
+         Site,
+         `Stratigraphic context`) %>%
+  rename(c14 = mean, c14std = SD) %>%
+  mutate(sightings = 1) %>%
+  arrange(c14)
 
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Wilton', Zone_Name == 'Y') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(calAgeBP) %>%
-  head(10)
+tmp <- T_extinction(wilton_end)
+wil_end_s_boot <- tmp
 
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
+wil_end_s <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0('Wilton', '_', 'Termination'),
+         RFZ = 'S')
 
-<<<<<<< HEAD
-=======
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
+###################################
+wilton_end <- dates_merge %>%
+  filter(Culture == 'Wilton', RFZ == 'W') %>%
+  distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
+  filter(!is.na(`Stratigraphic context`)) %>%
+  arrange(mean) %>%
+  head(10) %>%
+  select(Culture = Culture,
+         mean = mean,
+         SD = SD,
+         Site,
+         `Stratigraphic context`) %>%
+  rename(c14 = mean, c14std = SD) %>%
+  mutate(sightings = 1) %>%
+  arrange(c14)
 
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
+tmp <- T_extinction(wilton_end)
+wil_end_w_boot <- tmp
 
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_extinction()
+wil_end_w <- tmp |>
+  summarise(median = median(Estimate),
+            upr = quantile(Estimate, 0.975),
+            lwr = quantile(Estimate, 0.025)) %>%
+  mutate(Culture = paste0('Wilton', '_', 'Termination'),
+         RFZ = 'W')
+
+
+###################################
+wilton_end <- dates_merge %>%
+  filter(Culture == 'Wilton', RFZ == 'Y') %>%
+  distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
+  filter(!is.na(`Stratigraphic context`)) %>%
+  arrange(mean) %>%
+  head(10) %>%
+  select(Culture = Culture,
+         mean = mean,
+         SD = SD,
+         Site,
+         `Stratigraphic context`) %>%
+  rename(c14 = mean, c14std = SD) %>%
+  mutate(sightings = 1) %>%
+  arrange(c14)
+
+tmp <- T_extinction(wilton_end)
+wil_end_y_boot <- tmp
 
 wil_end_y <- tmp |>
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
-         RFZ = unique(Dataset$Zone_Name))
+  mutate(Culture = paste0('Wilton', '_', 'Termination'),
+         RFZ = 'Y')
 ```
 
 ```{r}
-wil_rfz <- rbind(wil_start, wil_start_s, wil_start_y,
-                 wil_end, wil_end_s, wil_end_y)
+wil_rfz <- rbind(wil_start, wil_start_s, wil_start_y, wil_start_w,
+                 wil_end, wil_end_s, wil_end_y, wil_end_w)
 ```
 
 ## Final LSA
@@ -1907,381 +663,361 @@ wil_rfz <- rbind(wil_start, wil_start_s, wil_start_y,
 ### Regional
 
 ```{r}
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
+## ---------------------------------------------------------------------------
+##  Origin
+## ---------------------------------------------------------------------------
+lsa_start <- dates_merge %>%
   filter(Culture == 'Final LSA') %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
-
-Dataset <- Dataset %>%
+  arrange(desc(mean)) %>%
+  head(10) %>%
   select(Culture = Culture,
-         calAgeBP = calAgeBP,
-         SD = SD, 
-         Zone_Name = Zone_Name)
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Final LSA') %>%
-  distinct(Site, .keep_all = TRUE) %>%
-  arrange(desc(calAgeBP)) %>%
-  head(10)
+         mean = mean,
+         SD = SD,
+         Site,
+         `Stratigraphic context`) %>%
+  rename(c14 = mean, c14std = SD) %>%
+  mutate(sightings = 1) %>%
+  arrange(desc(c14))
 
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-## Prepare dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
-CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
-CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
-CRE_Dataset_Oakhurst_Start$sightings<-1
-<<<<<<< HEAD
-=======
-custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
+tmp <- T_origin(lsa_start)
+lsa_start_boot <- tmp
 
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_origin()
-
-lsa_start <- tmp |>
+final_lsa_start <- tmp |>
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
+  mutate(Culture = paste0('Final_LSA', '_', 'Origin'),
          RFZ = 'ZA')
 
-
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
+## ---------------------------------------------------------------------------
+##  Termination
+## ---------------------------------------------------------------------------
+lsa_end <- dates_merge %>%
   filter(Culture == 'Final LSA') %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Final LSA') %>%
-  distinct(Site, .keep_all = TRUE) %>%
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-  arrange(calAgeBP) %>%
-  head(10)
+  arrange(mean) %>%
+  head(10) %>%
+  select(Culture = Culture,
+         mean = mean,
+         SD = SD,
+         Site,
+         `Stratigraphic context`) %>%
+  rename(c14 = mean, c14std = SD) %>%
+  mutate(sightings = 1) %>%
+  arrange(c14)
 
-## Prepare Dataset for OLE and compute Central Range Estimates:
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
+tmp <- T_extinction(lsa_end)
+lsa_end_boot <- tmp
 
-<<<<<<< HEAD
-=======
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_extinction()
-
-lsa_end <- tmp |>
+final_lsa_end <- tmp |>
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
+  mutate(Culture = paste0('Final_LSA', '_', 'Termination'),
          RFZ = 'ZA')
 ```
 
 ### Rainfall Zones
 
 ```{r}
-# Summer Rainfall Zone
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Final LSA', Zone_Name == 'S') %>%
+## ---------------------------------------------------------------------------
+##  Origin
+## ---------------------------------------------------------------------------
+lsa_start <- dates_merge %>%
+  filter(Culture == 'Final LSA', RFZ == 'S') %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Final LSA', Zone_Name == 'S') %>%
-  distinct(Site, .keep_all = TRUE) %>%
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-  arrange(desc(calAgeBP)) %>%
-  head(10)
+  arrange(desc(mean)) %>%
+  head(10) %>%
+  select(Culture = Culture,
+         mean = mean,
+         SD = SD,
+         Site,
+         `Stratigraphic context`) %>%
+  rename(c14 = mean, c14std = SD) %>%
+  mutate(sightings = 1) %>%
+  arrange(desc(c14))
 
-CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
-CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
-CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
-CRE_Dataset_Oakhurst_Start$sightings<-1
-<<<<<<< HEAD
-=======
-custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
+tmp <- T_origin(lsa_start)
+lsa_start_s_boot <- tmp
 
-tmp <- T_origin()
-
-lsa_start_s <- tmp |>
+final_lsa_start_s <- tmp |>
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
-         RFZ = unique(Dataset$Zone_Name))
+  mutate(Culture = paste0('Final_LSA', '_', 'Origin'),
+         RFZ = 'S')
 
 
-#################################
-####### ENDING DATES ############
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Final LSA', Zone_Name == 'S') %>%
+###########################
+lsa_start <- dates_merge %>%
+  filter(Culture == 'Final LSA', RFZ == 'W') %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Final LSA', Zone_Name == 'S') %>%
-  distinct(Site, .keep_all = TRUE) %>%
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-  arrange(calAgeBP) %>%
-  head(10)
+  arrange(desc(mean)) %>%
+  head(10) %>%
+  select(Culture = Culture,
+         mean = mean,
+         SD = SD,
+         Site,
+         `Stratigraphic context`) %>%
+  rename(c14 = mean, c14std = SD) %>%
+  mutate(sightings = 1) %>%
+  arrange(desc(c14))
 
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
+tmp <- T_origin(lsa_start)
+lsa_start_w_boot <- tmp
 
-<<<<<<< HEAD
-=======
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_extinction()
-
-lsa_end_s <- tmp |>
+final_lsa_start_w <- tmp |>
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
-         RFZ = unique(Dataset$Zone_Name))
+  mutate(Culture = paste0('Final_LSA', '_', 'Origin'),
+         RFZ = 'W')
 
-###########################################
-######## Winter Rainfall Zone #############
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Final LSA', Zone_Name == 'W') %>%
+
+###########################
+lsa_start <- dates_merge %>%
+  filter(Culture == 'Final LSA', RFZ == 'Y') %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Final LSA', Zone_Name == 'W') %>%
-  distinct(Site, .keep_all = TRUE) %>%
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-  arrange(desc(calAgeBP)) %>%
-  head(10)
+  arrange(desc(mean)) %>%
+  head(10) %>%
+  select(Culture = Culture,
+         mean = mean,
+         SD = SD,
+         Site,
+         `Stratigraphic context`) %>%
+  rename(c14 = mean, c14std = SD) %>%
+  mutate(sightings = 1) %>%
+  arrange(desc(c14))
 
-CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
-CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
-CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
-CRE_Dataset_Oakhurst_Start$sightings<-1
-<<<<<<< HEAD
-=======
-CRE_Dataset_Oakhurst_Start
-custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
+tmp <- T_origin(lsa_start)
+lsa_start_y_boot <- tmp
 
-tmp <- T_origin()
-
-lsa_start_w <- tmp |>
+final_lsa_start_y <- tmp |>
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
-         RFZ = unique(Dataset$Zone_Name))
+  mutate(Culture = paste0('Final_LSA', '_', 'Origin'),
+         RFZ = 'Y')
 
-
-#################################
-####### ENDING DATES ############
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Final LSA', Zone_Name == 'W') %>%
+## ---------------------------------------------------------------------------
+##  Termination
+## ---------------------------------------------------------------------------
+lsa_end <- dates_merge %>%
+  filter(Culture == 'Final LSA', RFZ == 'S') %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Final LSA', Zone_Name == 'W') %>%
-  distinct(Site, .keep_all = TRUE) %>%
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-  arrange(calAgeBP) %>%
-  head(10)
+  arrange(mean) %>%
+  head(10) %>%
+  select(Culture = Culture,
+         mean = mean,
+         SD = SD,
+         Site,
+         `Stratigraphic context`) %>%
+  rename(c14 = mean, c14std = SD) %>%
+  mutate(sightings = 1) %>%
+  arrange(c14)
 
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
+tmp <- T_extinction(lsa_end)
+lsa_end_s_boot <- tmp
 
-<<<<<<< HEAD
-=======
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_extinction()
-
-lsa_end_w <- tmp |>
+final_lsa_end_s <- tmp |>
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
-         RFZ = unique(Dataset$Zone_Name))
+  mutate(Culture = paste0('Final_LSA', '_', 'Termination'),
+         RFZ = 'S')
 
-###########################################
-######## Year-round Rainfall Zone #############
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Final LSA', Zone_Name == 'Y') %>%
+###################################
+lsa_end <- dates_merge %>%
+  filter(Culture == 'Final LSA', RFZ == 'W') %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Final LSA', Zone_Name == 'Y') %>%
-  distinct(Site, .keep_all = TRUE) %>%
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-  arrange(desc(calAgeBP)) %>%
-  head(10)
+  arrange(mean) %>%
+  head(10) %>%
+  select(Culture = Culture,
+         mean = mean,
+         SD = SD,
+         Site,
+         `Stratigraphic context`) %>%
+  rename(c14 = mean, c14std = SD) %>%
+  mutate(sightings = 1) %>%
+  arrange(c14)
 
-CRE_Dataset_Oakhurst_Start<- as.data.frame(Dataset$calAgeBP)
-CRE_Dataset_Oakhurst_Start <- CRE_Dataset_Oakhurst_Start[order(-CRE_Dataset_Oakhurst_Start[,1]), ]
-CRE_Dataset_Oakhurst_Start<- as.data.frame(CRE_Dataset_Oakhurst_Start)
-CRE_Dataset_Oakhurst_Start$sightings<-1
-<<<<<<< HEAD
-=======
-CRE_Dataset_Oakhurst_Start
-custom_OLE_fun(CRE_Dataset_Oakhurst_Start, alpha=0.05)
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
+tmp <- T_extinction(lsa_end)
+lsa_end_w_boot <- tmp
 
-tmp <- T_origin()
-
-lsa_start_y <- tmp |>
+final_lsa_end_w <- tmp |>
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Origin'),
-         RFZ = unique(Dataset$Zone_Name))
+  mutate(Culture = paste0('Final_LSA', '_', 'Termination'),
+         RFZ = 'W')
 
 
-#################################
-####### ENDING DATES ############
-<<<<<<< HEAD
-Dataset <- dates_merge %>%
-  filter(Culture == 'Final LSA', Zone_Name == 'Y') %>%
+###################################
+lsa_end <- dates_merge %>%
+  filter(Culture == 'Final LSA', RFZ == 'Y') %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
-=======
-Dataset <- boundary_dates %>%
-  filter(Culture == 'Final LSA', Zone_Name == 'Y') %>%
-  distinct(Site, .keep_all = TRUE) %>%
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-  arrange(calAgeBP) %>%
-  head(10)
+  arrange(mean) %>%
+  head(10) %>%
+  select(Culture = Culture,
+         mean = mean,
+         SD = SD,
+         Site,
+         `Stratigraphic context`) %>%
+  rename(c14 = mean, c14std = SD) %>%
+  mutate(sightings = 1) %>%
+  arrange(c14)
 
-CRE_Dataset_ELSA_End<- as.data.frame(Dataset$calAgeBP * -1)
-CRE_Dataset_ELSA_End <- CRE_Dataset_ELSA_End[order(-CRE_Dataset_ELSA_End[,1]), ]
-CRE_Dataset_ELSA_End<- as.data.frame(CRE_Dataset_ELSA_End)
-CRE_Dataset_ELSA_End$sightings<-1
+tmp <- T_extinction(lsa_end)
+lsa_end_y_boot <- tmp
 
-<<<<<<< HEAD
-=======
-custom_OLE_fun(CRE_Dataset_ELSA_End, alpha=0.05)
-
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-
-## Apply T_extinction with resampling to the ELSA End dataset:
-tmp <- T_extinction()
-
-lsa_end_y <- tmp |>
+final_lsa_end_y <- tmp |>
   summarise(median = median(Estimate),
             upr = quantile(Estimate, 0.975),
             lwr = quantile(Estimate, 0.025)) %>%
-  mutate(Culture = paste0(unique(Dataset$Culture), '_', 'Termination'),
-         RFZ = unique(Dataset$Zone_Name))
+  mutate(Culture = paste0('Final_LSA', '_', 'Termination'),
+         RFZ = 'Y')
 ```
 
 ```{r}
-lsa_rfz <- rbind(lsa_start, lsa_start_s, lsa_start_w, lsa_start_y,
-                 lsa_end, lsa_end_s, lsa_end_w, lsa_end_y)
+lsa_rfz <- rbind(final_lsa_start, final_lsa_start_s, final_lsa_start_w,
+                 final_lsa_start_y,
+                 final_lsa_end, final_lsa_end_s, final_lsa_end_w,
+                 final_lsa_end_y)
 ```
 
 ## Plot Ranges
 
 ```{r}
-<<<<<<< HEAD
+
 df_comb <- rbind(rob_rfz, oak_rfz, wil_rfz, lsa_rfz) %>%
   mutate(lwr = ifelse(lwr < 0, 0, lwr),
+         upr = ifelse(upr > 35000, 35000, upr),
+         median = ifelse(median < 0, 0, median),
          
          Culture = factor(Culture, levels = 
                             c('Robberg_Origin', 'Robberg_Termination',
-=======
-df_comb <- rbind(elsa_rfz, rob_rfz, oak_rfz, wil_rfz, lsa_rfz) %>%
-  mutate(lwr = ifelse(lwr < 0, 0, lwr),
-         upr = ifelse(upr > 35000, 35000, upr),
-         
-         Culture = factor(Culture, levels = 
-                            c('ELSA_Origin', 'ELSA_Termination',
-                             'Robberg_Origin', 'Robberg_Termination',
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
+
                              'Oakhurst_Origin', 'Oakhurst_Termination',
                              'Wilton_Origin', 'Wilton_Termination',
-                             'Final LSA_Origin', 'Final LSA_Termination')),
-         
-<<<<<<< HEAD
-         Industry = c(rep('Robberg', 8),
-=======
-         Industry = c(rep('ELSA', 8),
-                      rep('Robberg', 8),
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-                      rep('Oakhurst', 6),
-                      rep('Wilton', 6),
-                      rep('Final LSA', 8)),
-         Industry = factor(Industry,
-<<<<<<< HEAD
-                           levels = c('Robberg',
-=======
-                           levels = c('ELSA', 'Robberg',
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
-                                      'Oakhurst', 'Wilton',
-                                      'Final LSA')))
+                             'Final_LSA_Origin', 'Final_LSA_Termination')),
 
-ggplot(df_comb %>% 
-<<<<<<< HEAD
+         Industry = c(rep('Robberg', 8),
+                      rep('Oakhurst', 8),
+                      rep('Wilton', 8),
+                      rep('Final LSA', 8)),
+         
+         Industry = factor(Industry,
+
+                           levels = c('Final LSA',
+                                      'Wilton',
+                                      'Oakhurst',
+                                      'Robberg')
+                           )
+         )
+
+
+
+za_plot <- ggplot(df_comb %>% 
          filter(str_detect(RFZ, 'ZA')),
-=======
-         filter(!str_detect(Culture, 'ELSA'),
-                str_detect(RFZ, 'ZA')),
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
+       
        aes(x = median, y = Industry)) +
-  geom_pointrange(aes(xmin = lwr, xmax = upr), size = 0.5,
+  geom_pointrange(aes(xmin = lwr, xmax = upr), size = 0.3,
                   position = position_dodge(width = 0.5)) +
   labs(
-    title = "Posterior Estimates and 95% Credible Intervals",
-    x = "Age (Cal BP)",
+    x = "Calibrated Years BP",
     y = ""
   ) +
-  theme_minimal()
+  
+  scale_x_reverse() +
+  
+  theme_minimal() +
+  
+  theme(
+    # Reduce the font size of the legend title
+    legend.title = element_text(size = 5), 
+    
+    # Reduce the font size of the legend labels
+    legend.text = element_text(size = 4),
+    
+    # Shrink the size of the keys (the symbols/boxes)
+    legend.key.size = unit(0.3, "cm"),
+    
+    
+    axis.title = element_text(size = 6),
+    axis.text = element_text(size = 5)
+  ) +
+  
+  
+  xlim(28200, 0)
+
 ```
 
 ```{r}
-ggplot(df_comb %>% 
-<<<<<<< HEAD
+rfz_plot <- ggplot(df_comb %>% 
          filter(!str_detect(RFZ, 'ZA')),
-=======
-         filter(!str_detect(Culture, 'ELSA'),
-                !str_detect(RFZ, 'ZA')),
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
+
        aes(x = median, y = Industry, group = RFZ)) +
-  geom_pointrange(aes(xmin = lwr, xmax = upr, color = RFZ), size = 0.5,
+  geom_pointrange(aes(xmin = lwr, xmax = upr, color = RFZ), size = 0.3,
                   position = position_dodge(width = 0.5),) +
   labs(
     title = "",
-    x = "Age (Cal BP)",
+    x = "Calibrated Years BP",
     y = ""
   ) +
-  theme_minimal()
+  
+  scale_x_reverse() +
+  
+  theme_minimal() +
+  
+  scale_color_viridis_d(direction = -1) +
+  
+  theme(
+    # Reduce the font size of the legend title
+    legend.title = element_text(size = 5), 
+    
+    # Reduce the font size of the legend labels
+    legend.text = element_text(size = 4),
+    
+    # Shrink the size of the keys (the symbols/boxes)
+    legend.key.size = unit(0.3, "cm"),
+    
+    
+    axis.title = element_text(size = 6),
+    axis.text = element_text(size = 5)
+  ) +
+  
+  
+  
+  xlim(28200, 0)
 
+```
+
+```{r}
+png(paste0(dir, "/results/figures/Fig3a.png"), 
+    width = 1600, height = 2000, res = 300)
+
+ggarrange(
+  za_plot,
+  rfz_plot,
+  labels = c('A', 'B'),
+  vjust = 1.2, hjust = 0,
+  
+  ncol = 1,
+  
+  common.legend = TRUE,
+  legend = 'right'
+)
+
+dev.off()
 ```
 
 ## Table Ranges
@@ -2290,15 +1026,90 @@ ggplot(df_comb %>%
 df_table1 <- df_comb %>%
   mutate(Phase = str_split_fixed(Culture, '_', n = 2)[,2],
          RFZ = ifelse(RFZ == 'ZA', '', RFZ),
-<<<<<<< HEAD
-         CI = paste0('[',round(lwr), ', ', 
-=======
          CI = paste0('[',round(lwr), ',', 
->>>>>>> eeec75988faf4bf4fc8e6db7036d7e51c648e354
+
                      ifelse(upr >= 35000, 'Inf', round(upr)), ']')) %>%
   as_tibble() %>%
   rename(Median = 'median') %>%
   select(c(Industry, Phase, RFZ, Median, CI)) %>%
   
   as_gtsummary()
+
+write_csv(df_comb, paste0(dir, '/results/tables/boundaries.csv'))
+```
+
+# Supplemental Calculations
+
+```{r}
+df_combined <- rbind(rob_rfz, oak_rfz, wil_rfz, lsa_rfz) %>%
+  pivot_wider(names_from = c('Culture', 'RFZ'), values_from = c('upr', 'lwr', 'median'))
+# compute the distance between wilton origin and robberg termination for WRZ
+dist_df_w <-  tibble(
+  wil_lower = df_combined$lwr_Wilton_Origin_W,
+  
+  wil_upper = df_combined$upr_Wilton_Origin_W,
+  
+  rob_lower = df_combined$lwr_Robberg_Termination_W,
+  
+  rob_upper = df_combined$upr_Robberg_Termination_W
+) %>%
+  mutate(
+    overlap = pmax(
+      0,
+      pmin(wil_upper, rob_upper) - pmax(wil_lower, rob_lower)
+    ),
+    
+    distance = pmax(
+      0,
+      pmax(wil_lower, rob_lower) - pmin(wil_upper, rob_upper)
+    )
+  )
+```
+
+```{r}
+# compute the distance between wilton origin and robberg termination for YRZ
+dist_df_y <-  tibble(
+  wil_lower = df_combined$lwr_Wilton_Origin_Y,
+  
+  wil_upper = df_combined$upr_Wilton_Origin_Y,
+  
+  rob_lower = df_combined$lwr_Robberg_Termination_Y,
+  
+  rob_upper = df_combined$upr_Robberg_Termination_Y
+) %>%
+  mutate(
+    overlap = pmax(
+      0,
+      pmin(wil_upper, rob_upper) - pmax(wil_lower, rob_lower)
+    ),
+    
+    distance = pmax(
+      0,
+      pmax(wil_lower, rob_lower) - pmin(wil_upper, rob_upper)
+    )
+  )
+```
+
+```{r}
+# compute the distance between wilton origin and fina lsa origin for YRZ
+dist_df_lsa <-  tibble(
+  wil_lower = df_combined$lwr_Wilton_Origin_Y,
+  
+  wil_upper = df_combined$upr_Wilton_Origin_Y,
+  
+  lsa_lower = df_combined$lwr_Final_LSA_Origin_Y,
+  
+  lsa_upper = df_combined$upr_Final_LSA_Origin_Y
+) %>%
+  mutate(
+    overlap = pmax(
+      0,
+      pmin(wil_upper, lsa_upper) - pmax(wil_lower, lsa_lower)
+    ),
+    
+    distance = pmax(
+      0,
+      pmax(wil_lower, lsa_lower) - pmin(wil_upper, lsa_upper)
+    )
+  )
 ```

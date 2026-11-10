@@ -21,30 +21,70 @@ custom_OLE_fun <- function(dd, alpha) {
 }
 
 
+
+
+
+###########################################################################
+cal_lik_matrix <- function(dates, grid, input = c("c14", "cal")) {
+  input <- match.arg(input)
+  N <- nrow(dates)
+  if (input == "cal") {
+    return(t(sapply(seq_len(N), function(i) dnorm(grid, dates$c14[i], dates$c14std[i]))))
+  }
+  if (is.null(dates$dR))    dates$dR    <- 0
+  if (is.null(dates$dR_sd)) dates$dR_sd <- 0
+  curves <- list()
+  for (cv in unique(dates$curve)) {
+    cc <- rintcal::ccurve(cv)
+    cv_cc <- data.frame(calBP = cc[, 1], c14 = cc[, 2], sd = cc[, 3])
+    #utils::data(list = cv, package = "rcarbon", envir = environment())
+    curves[[cv]] <- cv_cc
+  }
+  L <- matrix(NA_real_, N, length(grid))
+  for (i in seq_len(N)) {
+    cu  <- curves[[dates$curve[i]]]
+    mu  <- approx(cu$calBP, cu$c14, xout = grid, rule = 2)$y #+ dates$dR[i]
+    ce  <- approx(cu$calBP, cu$sd, xout = grid, rule = 2)$y
+    sdv <- sqrt(dates$sd[i]^2 + ce^2) # + dates$dR_sd[i]^2)
+    L[i, ] <- dnorm(dates$mean[i], mu, sdv)
+  }
+  L
+}
+
+draw_cal_ages <- function(L, grid, nsim, step = diff(grid)[1]) {
+  set.seed(get_seed())
+  apply(L, 1, function(p) sample(grid, nsim, replace = TRUE, prob = p / sum(p)) +
+          runif(nsim, -step / 2, step / 2))
+}
+
+###########################################################################
+
 ## Function to estimate the extinction time (end of an industry) from resampling:
 ## A resampling procedure (n = 10,000 iterations) is incorporated within the function to account for dating uncertainty by drawing random samples 
 ## from a normal distribution defined by the mean age and standard deviation of each dated context.
-T_extinction <- function(x) 
+T_extinction <- function(data) 
 {
+ 
+  
   Output_TE <- data.frame("Estimate" = c(NA),
                           "upperCI" = c(NA))
-  set.seed(123)
-  for(i in 1:10000) {                                          
+  
+  
+  grid <- seq(2, 30000, by = 1)
+  L <- cal_lik_matrix(data, grid, 'cal')
+  
+  set.seed(get_seed())
+  ages <- draw_cal_ages(L, grid, nsim = 5000) 
+  
+  for (i in 1:nrow(ages)){
     n <- 1
-    func1 <- function(x) rnorm(n, mean = x[1], sd = x[2])
-    df<-apply(Dataset[,2:3], 1, FUN = func1)
-    df<-as.data.frame(df)
-    df <- df[with(df, order(-df)), ]
-    df<-as.data.frame(df * -1)
-    names(df)[names(df) == "df"] <- "years"
+    df <- tibble(years = ages[i,])
+    df <- df[with(df, order(-df$years)), ]
+    df <- as.data.frame(df * -1)
     df$sightings<-1
     OLE<-custom_OLE_fun(df, alpha=0.05)
     Output_TE[nrow(Output_TE) + 1,] <- c(OLE$Estimate, OLE$upperCI)
-    
   }
-  
-  #print(mean(Output_TE$Estimate, na.rm=TRUE))
-  #print(mean(Output_TE$upperCI, na.rm=TRUE))
   
   Output_TE <-na.omit(Output_TE)
   Output_TE$Cul <- "x"
@@ -53,38 +93,39 @@ T_extinction <- function(x)
   
   Output_TE <- as.data.table(Output_TE)
   return(Output_TE)
+  #list(Output_TE, L)
 }
-
+  
 
 ## Function to estimate the origin time (start of an industry) from resampling:
 ## A resampling procedure (n = 10,000 iterations) is incorporated within the function to account for dating uncertainty by drawing random samples 
 ## from a normal distribution defined by the mean age and standard deviation of each dated context.
-T_origin <- function(x) 
+T_origin <- function(data) 
 {
   Output_O <- data.frame("Estimate" = c(NA),
                          "upperCI" = c(NA))
   
-  set.seed(123)
-  for(i in 1:10000) {                                          
+  grid <- seq(2, 30000, by = 1)
+  L <- cal_lik_matrix(data, grid, 'cal')
+  
+  set.seed(get_seed())
+  ages <- draw_cal_ages(L, grid, nsim = 5000) 
+  
+  for (i in 1:nrow(ages)){
     n <- 1
-    func1 <- function(x) rnorm(n, mean = x[1], sd = x[2])
-    df<-apply(Dataset[,2:3], 1, FUN = func1)
-    df<-as.data.frame(df)
-    df <- df[with(df, order(-df)), ]
-    df<-as.data.frame(df)
-    names(df)[names(df) == "df"] <- "years"
+    df <- tibble(years = ages[i,])
+    df <- df[with(df, order(-df$years)), ]
+    df <- as.data.frame(df)
     df$sightings<-1
     OLE<-custom_OLE_fun(df, alpha=0.05)
     Output_O[nrow(Output_O) + 1,] <- c(OLE$Estimate, OLE$upperCI)
-    
   }
   
-  #print(mean(Output_O$Estimate, na.rm=TRUE))
-  #print(mean(Output_O$upperCI, na.rm=TRUE))
   
-  Output_O <-na.omit(Output_O)
+  Output_O <- na.omit(Output_O)
   Output_O$Cul <- "x"
   
   Output_O <- as.data.table(Output_O)
   return(Output_O)
 }
+
