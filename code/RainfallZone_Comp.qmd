@@ -23,6 +23,7 @@ library(rcarbon)
 
 library(geodata)
 library(terra)
+library(rnaturalearth)
 library(sf)
 
 library(gt)
@@ -207,9 +208,37 @@ revised_df <- points_with_zones_sf %>%
 ```
 
 ```{r}
-za_map <- za_df %>%
-  distinct(Site, .keep_all = TRUE)
-filter(!is.na(lat)) %>%
+# merge dataframes
+df <- final_df %>%
+  full_join(svenja, relationship = 'many-to-many') %>%
+  distinct(labnr, .keep_all = TRUE) %>%
+  mutate(Zone_Name = as.character(Zone_Name),
+         Zone_Name = ifelse(is.na(Zone_Name), RFZ, Zone_Name),
+         Zone_Name = ifelse(Site == 'Canteen Kopje', 'S', Zone_Name), # from SARD
+         
+         # From the revised coordinates above
+         Zone_Name = ifelse(Site == 'Klipdrift Cave', 'Y', Zone_Name),
+         Zone_Name = ifelse(Site == 'Erfkroon', 'Y', Zone_Name),
+         Zone_Name = ifelse(Site == 'Malony\'s Kloof A', 'S', Zone_Name),
+         Zone_Name = ifelse(Site == 'Ga-Mohana Hill North', 'S', Zone_Name),
+         Zone_Name = ifelse(Site == 'Grootvloer', 'S', Zone_Name),
+         Zone_Name = ifelse(Site == 'Mertenhof', 'S', Zone_Name)
+  ) %>%
+  select(c(Site:Zone_Name), -Seasonality_Zone) %>%
+  group_by(Site) %>%
+  fill(Zone_Name, .direction = "downup") %>%
+  ungroup() %>%
+  rename(Loftus_RFZ = RFZ, Gregory_RFZ = Zone_Name)
+
+
+
+write_csv(df, paste0(dir, '/results/tables/Merged_C14.csv'))
+```
+
+```{r}
+za_map <- final_df %>%
+  full_join(revised_df) %>%
+  filter(!is.na(lat)) %>%
   ungroup()
 
 sites_sf <- st_as_sf(
@@ -243,10 +272,10 @@ ggplot()+
   geom_sf(data = za_sard %>% mutate(
     Industry = factor(Industry, levels = c('Robberg', 'Oakhurst',
                                            'Wilton', 'Final LSA'))
-  ),
-  aes(color = Zone_Name)) +
+  ) %>% filter(!is.na(Industry))) +
+  facet_wrap(~Industry) +
   coord_sf(xlim = c(10, 42), ylim = c(-35, -10), expand = FALSE) +
-  labs(color = 'RFZ') +
+  labs(color = 'Regional Context') +
   theme_minimal()
 
 dev.off()
@@ -256,44 +285,27 @@ png(paste0(dir, "/results/figures/Fig2.png"),
     width = 2400, height = 1800, res = 300)
 
 ggplot()+
-  geom_sf(data = africa_map, fill = "antiquewhite", color = "darkgray") +
+  geom_sf(data = sa_zones_sf, aes(fill = Zone_Name), color = "white", size = 0.1) +
+  scale_fill_manual(values = c("#f39c12", "#2ecc71", "#3498db"), 
+                    name = "Rainfall Zone") +
+  theme_minimal() +
+  
+  geom_sf(data = africa_map, fill = "antiquewhite", color = "darkgray",
+          alpha = 0.35) +
   geom_sf(data = za_sard %>% mutate(
+    Industry = ifelse(is.na(Industry), 'Unclassified', Industry),
     Industry = factor(Industry, levels = c('Robberg', 'Oakhurst',
-                                           'Wilton', 'Final LSA'))
+                                           'Wilton', 'Final LSA',
+                                           'Unclassified'))
   ) %>% filter(!is.na(Industry)),
   aes(color = Zone_Name)) +
+  scale_color_manual(values = c("purple", "darkred", "gold"), 
+                    name = "Rainfall Zone") +
+
   facet_wrap(~Industry) +
-  coord_sf(xlim = c(10, 42), ylim = c(-35, -10), expand = FALSE) +
+  coord_sf(xlim = c(10, 42), ylim = c(-35.5, -15), expand = FALSE) +
   labs(color = 'Regional Context') +
   theme_minimal()
 
 dev.off()
-```
-
-```{r}
-# merge dataframes
-df <- final_df %>%
-  full_join(svenja, relationship = 'many-to-many') %>%
-  distinct(labnr, .keep_all = TRUE) %>%
-  mutate(Zone_Name = as.character(Zone_Name),
-         Zone_Name = ifelse(is.na(Zone_Name), RFZ, Zone_Name),
-         Zone_Name = ifelse(Site == 'Canteen Kopje', 'S', Zone_Name), # from SARD
-         
-         # From the revised coordinates above
-         Zone_Name = ifelse(Site == 'Klipdrift Cave', 'Y', Zone_Name),
-         Zone_Name = ifelse(Site == 'Erfkroon', 'Y', Zone_Name),
-         Zone_Name = ifelse(Site == 'Malony\'s Kloof A', 'S', Zone_Name),
-         Zone_Name = ifelse(Site == 'Ga-Mohana Hill North', 'S', Zone_Name),
-         Zone_Name = ifelse(Site == 'Grootvloer', 'S', Zone_Name),
-         Zone_Name = ifelse(Site == 'Mertenhof', 'S', Zone_Name)
-  ) %>%
-  select(c(Site:Zone_Name), -Seasonality_Zone) %>%
-  group_by(Site) %>%
-  fill(Zone_Name, .direction = "downup") %>%
-  ungroup() %>%
-  rename(Loftus_RFZ = RFZ, Gregory_RFZ = Zone_Name)
-
-
-
-write_csv(df, paste0(dir, '/results/tables/Merged_C14.csv'))
 ```

@@ -27,6 +27,7 @@ library(sf)
 
 library(gt)
 library(gtsummary)
+library(flextable)
 
 ```
 
@@ -1023,19 +1024,46 @@ dev.off()
 ## Table Ranges
 
 ```{r}
-df_table1 <- df_comb %>%
-  mutate(Phase = str_split_fixed(Culture, '_', n = 2)[,2],
-         RFZ = ifelse(RFZ == 'ZA', '', RFZ),
-         CI = paste0('[',round(lwr), ',', 
 
-                     ifelse(upr >= 35000, 'Inf', round(upr)), ']')) %>%
-  as_tibble() %>%
-  rename(Median = 'median') %>%
-  select(c(Industry, Phase, RFZ, Median, CI)) %>%
+df_table1 <- 
+  df_comb %>%
+  mutate(
+    Phase = ifelse(!str_detect(Culture, 'LSA'),
+                   str_split_i(Culture, '_', i = 2),
+                   str_split_i(Culture, '_', i = 3)),
+    RFZ = ifelse(RFZ == "ZA", "", RFZ),
+    CI = paste0(
+      "[", round(lwr), ", ",
+      ifelse(upr >= 35000, "Inf", round(upr)), "]"
+    ),
+    median = round(median)
+  ) %>%
+  rename(Median = median) %>%
+  select(Industry, Phase, RFZ, Median, CI) %>%
+  arrange(Industry, Phase, RFZ) %>%
+  flextable() %>%
+  merge_v(j = c("Industry", "Phase")) %>%
+  valign(valign = "center", part = "body") %>%
+  autofit() %>%
   
-  as_gtsummary()
+  hline(
+    i = c(seq(4, 28, 8)),
+    border = fp_border_default(color = "grey80", width = 0.5),
+    part = "body"
+  ) %>%
+    
+  hline(
+    i = c(seq(8, 28, 8)),
+    border = fp_border_default(color = "black", width = 0.5),
+    part = "body"
+  ) 
 
 write_csv(df_comb, paste0(dir, '/results/tables/boundaries.csv'))
+
+save_as_docx(
+  df_table1,
+  path = paste0(dir, "/results/tables/boundaries.docx")
+)
 ```
 
 # Supplemental Calculations
