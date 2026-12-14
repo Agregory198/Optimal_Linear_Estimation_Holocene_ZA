@@ -6,7 +6,7 @@ library(tibble)
 # assign directory
 dir <- here::here()
 # Persistent seed registry
-seed_file <- paste0(dir, "/data/seed_registry.csv")
+seed_file <- paste0(dir, "/results/tables/seed_registry.csv")
 
 # Create registry if it doesn't exist
 if (!file.exists(seed_file)) {

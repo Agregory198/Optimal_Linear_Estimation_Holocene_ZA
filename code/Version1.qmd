@@ -47,7 +47,9 @@ source('seed_management.R')
 get_seed()
 
 sard <- read_csv(paste0(dir, '/data/raw_c14/SARD_Mar2021_14C.csv')) %>%
-  filter(Species != "Homo sapiens" | is.na(Species)) |>
+  filter(Species != "Homo sapiens" | is.na(Species)) %>%
+  # remove site context that is out of sync
+  filter(Site != 'Maqonqo Shelter' & `Stratigraphic context` != 14) %>%
   select(`Lab ID`,`Material dated`, Date, Uncertainty,
          `Archaeological Sub-chronology`,
          `Stratigraphic context`) |>
@@ -82,8 +84,141 @@ final_lsa <- read_csv(paste0(dir,
 
 
 dates_merge <- rbind(robberg, oakhurst, wilton, final_lsa) %>%
-  left_join(sard, by = 'labnr') 
+  left_join(sard, by = 'labnr')
+
+
+dates_merge_termination <- dates_merge[0,] %>%
+  mutate(
+    min_group = NA
+  )
+
+c <- 0
+row_tmp <- 0
+
+for (i in unique(dates_merge$Site)){
   
+  site_tmp <- dates_merge %>%
+    filter(Site == i) %>%
+    arrange(median) %>%
+    mutate(
+      min_group = NA
+    )
+  
+  j <- 1
+  
+  while(j < max(1:nrow(site_tmp))) {
+    
+    j <- j + row_tmp
+    if (j >= max(1:nrow(site_tmp))){
+      break
+    }
+    
+    site_tmp[j, 'min_group'] <- 0
+    c <- 0
+    
+    for (n in (j+1):nrow(site_tmp)){
+      
+      range_tmp_j <- 
+        seq(site_tmp$hpd954_from[j], site_tmp$hpd954_to[j], 1)
+      
+      range_tmp_j1 <- 
+        seq(site_tmp$hpd954_from[n], site_tmp$hpd954_to[n], 1)
+      
+      int_tmp <- 
+        intersect(
+          range_tmp_j,
+          range_tmp_j1
+        )
+        
+      if (length(int_tmp) == 0){
+        
+        row_tmp <- c + 1
+        break
+        
+      } else{
+        
+        c <- c + 1
+        
+      }
+      
+    }
+    
+  }
+  
+  dates_merge_termination <- dates_merge_termination %>%
+    add_row(
+      site_tmp
+    )
+  
+}
+  
+
+dates_merge_origin <- dates_merge[0,] %>%
+  mutate(
+    max_group = NA
+  )
+
+c <- 0
+row_tmp <- 0
+
+for (i in unique(dates_merge$Site)){
+  
+  site_tmp <- dates_merge %>%
+    filter(Site == i) %>%
+    arrange(desc(median)) %>%
+    mutate(
+      max_group = NA
+    )
+  
+  j <- 1
+  
+  while(j < max(1:nrow(site_tmp))) {
+    
+    j <- j + row_tmp
+    if (j >= max(1:nrow(site_tmp))){
+      break
+    }
+    
+    site_tmp[j, 'max_group'] <- 0
+    c <- 0
+    
+    for (n in (j+1):nrow(site_tmp)){
+      
+      range_tmp_j <- 
+        seq(site_tmp$hpd954_from[j], site_tmp$hpd954_to[j], 1)
+      
+      range_tmp_j1 <- 
+        seq(site_tmp$hpd954_from[n], site_tmp$hpd954_to[n], 1)
+      
+      int_tmp <- 
+        intersect(
+          range_tmp_j,
+          range_tmp_j1
+        )
+      
+      if (length(int_tmp) == 0){
+        
+        row_tmp <- c + 1
+        break
+        
+      } else{
+        
+        c <- c + 1
+        
+      }
+      
+    }
+    
+  }
+  
+  dates_merge_origin <- dates_merge_origin %>%
+    add_row(
+      site_tmp
+    )
+  
+}
+
+
 
 
 # read in test data
@@ -134,7 +269,7 @@ rob_end <- T_extinction(ole_df %>%
   mutate(Culture = paste0('Robberg', '_', 'Termination'),
          RFZ = 'ZA')
 
-rob_end_boot <- T_origin(ole_df %>%
+rob_end_boot <- T_extinction(ole_df %>%
                                filter(Phase == 'End', Culture == 'Robberg') %>%
                                rename(c14 = calAgeBP, c14std = SD))
 
@@ -213,7 +348,7 @@ rob_end_s <- T_extinction(ole_df_s %>%
   mutate(Culture = paste0('Robberg', '_', 'Termination'),
          RFZ = 'S')
 
-rob_end_s_boot <- T_origin(ole_df_s %>%
+rob_end_s_boot <- T_extinction(ole_df_s %>%
                              filter(Phase == 'End', Culture == 'Robberg') %>%
                              rename(c14 = calAgeBP, c14std = SD))
 
@@ -227,7 +362,7 @@ rob_end_w <- T_extinction(ole_df_w %>%
   mutate(Culture = paste0('Robberg', '_', 'Termination'),
          RFZ = 'W')
 
-rob_end_w_boot <- T_origin(ole_df_w %>%
+rob_end_w_boot <- T_extinction(ole_df_w %>%
                              filter(Phase == 'End', Culture == 'Robberg') %>%
                              rename(c14 = calAgeBP, c14std = SD))
 
@@ -242,7 +377,7 @@ rob_end_y <- T_extinction(ole_df_y %>%
   mutate(Culture = paste0('Robberg', '_', 'Termination'),
          RFZ = 'Y')
 
-rob_end_y_boot <- T_origin(ole_df_y %>%
+rob_end_y_boot <- T_extinction(ole_df_y %>%
                                filter(Phase == 'End', Culture == 'Robberg') %>%
                                rename(c14 = calAgeBP, c14std = SD))
 
@@ -325,8 +460,8 @@ oak_start_boot <- T_origin(ole_df %>%
 ## ---------------------------------------------------------------------------
 ##  Termination
 ## ---------------------------------------------------------------------------
-oakhurst_end <- dates_merge %>%
-  filter(Culture == 'Oakhurst') %>%
+oakhurst_end <- dates_merge_termination %>%
+  filter(Culture == 'Oakhurst', min_group == 0) %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
   arrange(mean) %>%
@@ -420,8 +555,14 @@ oak_start_y_boot <- T_origin(ole_df_y %>%
 ## ---------------------------------------------------------------------------
 ##  Termination
 ## ---------------------------------------------------------------------------
-oakhurst_end <- dates_merge %>%
-  filter(Culture == 'Oakhurst', RFZ == 'S') %>%
+oakhurst_end <- dates_merge_termination %>%
+  mutate(
+    lwr = hpd954_from,
+    upr = hpd954_to
+  ) %>%
+  arrange(median) %>%
+
+  filter(Culture == 'Oakhurst', RFZ == 'S', min_group == 0) %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
   arrange(mean) %>%
@@ -449,8 +590,8 @@ write_csv(oakhurst_end,
           paste0(dir,'/results/tables/Oakhurst_Termination_s.csv'))
 
 ###################################
-oakhurst_end <- dates_merge %>%
-  filter(Culture == 'Oakhurst', RFZ == 'W') %>%
+oakhurst_end <- dates_merge_termination %>%
+  filter(Culture == 'Oakhurst', RFZ == 'W', min_group == 0) %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
   arrange(mean) %>%
@@ -479,8 +620,8 @@ write_csv(oakhurst_end,
 
 
 ###################################
-oakhurst_end <- dates_merge %>%
-  filter(Culture == 'Oakhurst', RFZ == 'Y') %>%
+oakhurst_end <- dates_merge_termination %>%
+  filter(Culture == 'Oakhurst', RFZ == 'Y', min_group == 0) %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
   arrange(mean) %>%
@@ -566,8 +707,8 @@ oak_rfz <- rbind(oak_start, oak_start_s, oak_start_y, oak_start_w,
 ## ---------------------------------------------------------------------------
 ##  Origin
 ## ---------------------------------------------------------------------------
-wilton_start <- dates_merge %>%
-  filter(Culture == 'Wilton') %>%
+wilton_start <- dates_merge_origin %>%
+  filter(Culture == 'Wilton', max_group == 0) %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
   arrange(desc(mean)) %>%
@@ -597,8 +738,8 @@ write_csv(wilton_start,
 ## ---------------------------------------------------------------------------
 ##  Termination
 ## ---------------------------------------------------------------------------
-wilton_end <- dates_merge %>%
-  filter(Culture == 'Wilton') %>%
+wilton_end <- dates_merge_termination %>%
+  filter(Culture == 'Wilton', min_group == 0) %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
   arrange(mean) %>%
@@ -612,8 +753,7 @@ wilton_end <- dates_merge %>%
   mutate(sightings = 1) %>%
   arrange(c14)
 
-write_csv(oakhurst_end, 
-          paste0(dir,'/results/tables/Oakhurst_Termination.csv'))tmp <- T_extinction(wilton_end)
+tmp <- T_extinction(wilton_end)
 wil_end_boot <- tmp
 
 wil_end <- tmp |>
@@ -649,8 +789,8 @@ write_csv(wilton_end,
 ## ---------------------------------------------------------------------------
 ##  Origin
 ## ---------------------------------------------------------------------------
-wilton_start <- dates_merge %>%
-  filter(Culture == 'Wilton', RFZ == 'S') %>%
+wilton_start <- dates_merge_origin %>%
+  filter(Culture == 'Wilton', RFZ == 'S', max_group == 0) %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
   arrange(desc(mean)) %>%
@@ -679,8 +819,8 @@ write_csv(wilton_start,
 
 
 ###########################
-wilton_start <- dates_merge %>%
-  filter(Culture == 'Wilton', RFZ == 'W') %>%
+wilton_start <- dates_merge_origin %>%
+  filter(Culture == 'Wilton', RFZ == 'W', max_group == 0) %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
   arrange(desc(mean)) %>%
@@ -709,8 +849,8 @@ write_csv(wilton_start,
 
 
 ###########################
-wilton_start <- dates_merge %>%
-  filter(Culture == 'Wilton', RFZ == 'Y') %>%
+wilton_start <- dates_merge_origin %>%
+  filter(Culture == 'Wilton', RFZ == 'Y', max_group == 0) %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
   arrange(desc(mean)) %>%
@@ -740,8 +880,8 @@ write_csv(wilton_start,
 ## ---------------------------------------------------------------------------
 ##  Termination
 ## ---------------------------------------------------------------------------
-wilton_end <- dates_merge %>%
-  filter(Culture == 'Wilton', RFZ == 'S') %>%
+wilton_end <- dates_merge_termination %>%
+  filter(Culture == 'Wilton', RFZ == 'S', min_group == 0) %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
   arrange(mean) %>%
@@ -769,8 +909,8 @@ write_csv(wilton_end,
           paste0(dir,'/results/tables/Wilton_Termination_s.csv'))
 
 ###################################
-wilton_end <- dates_merge %>%
-  filter(Culture == 'Wilton', RFZ == 'W') %>%
+wilton_end <- dates_merge_termination %>%
+  filter(Culture == 'Wilton', RFZ == 'W', min_group == 0) %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
   arrange(mean) %>%
@@ -799,8 +939,8 @@ write_csv(wilton_end,
 
 
 ###################################
-wilton_end <- dates_merge %>%
-  filter(Culture == 'Wilton', RFZ == 'Y') %>%
+wilton_end <- dates_merge_termination %>%
+  filter(Culture == 'Wilton', RFZ == 'Y', min_group == 0) %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
   arrange(mean) %>%
@@ -886,8 +1026,8 @@ wil_rfz <- rbind(wil_start, wil_start_s, wil_start_y, wil_start_w,
 ## ---------------------------------------------------------------------------
 ##  Origin
 ## ---------------------------------------------------------------------------
-lsa_start <- dates_merge %>%
-  filter(Culture == 'Final LSA') %>%
+lsa_start <- dates_merge_origin %>%
+  filter(Culture == 'Final LSA', max_group == 0) %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
   arrange(desc(mean)) %>%
@@ -917,8 +1057,8 @@ write_csv(lsa_start,
 ## ---------------------------------------------------------------------------
 ##  Termination
 ## ---------------------------------------------------------------------------
-lsa_end <- dates_merge %>%
-  filter(Culture == 'Final LSA') %>%
+lsa_end <- dates_merge_termination %>%
+  filter(Culture == 'Final LSA', min_group == 0) %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
   arrange(mean) %>%
@@ -967,8 +1107,8 @@ write_csv(lsa_end,
 ## ---------------------------------------------------------------------------
 ##  Origin
 ## ---------------------------------------------------------------------------
-lsa_start <- dates_merge %>%
-  filter(Culture == 'Final LSA', RFZ == 'S') %>%
+lsa_start <- dates_merge_origin %>%
+  filter(Culture == 'Final LSA', RFZ == 'S', max_group == 0) %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
   arrange(desc(mean)) %>%
@@ -997,8 +1137,8 @@ write_csv(lsa_start,
 
 
 ###########################
-lsa_start <- dates_merge %>%
-  filter(Culture == 'Final LSA', RFZ == 'W') %>%
+lsa_start <- dates_merge_origin %>%
+  filter(Culture == 'Final LSA', RFZ == 'W', max_group == 0) %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
   arrange(desc(mean)) %>%
@@ -1027,8 +1167,8 @@ write_csv(lsa_start,
 
 
 ###########################
-lsa_start <- dates_merge %>%
-  filter(Culture == 'Final LSA', RFZ == 'Y') %>%
+lsa_start <- dates_merge_origin %>%
+  filter(Culture == 'Final LSA', RFZ == 'Y', max_group == 0) %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
   arrange(desc(mean)) %>%
@@ -1058,8 +1198,8 @@ write_csv(lsa_start,
 ## ---------------------------------------------------------------------------
 ##  Termination
 ## ---------------------------------------------------------------------------
-lsa_end <- dates_merge %>%
-  filter(Culture == 'Final LSA', RFZ == 'S') %>%
+lsa_end <- dates_merge_termination %>%
+  filter(Culture == 'Final LSA', RFZ == 'S', min_group == 0) %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
   arrange(mean) %>%
@@ -1087,8 +1227,8 @@ write_csv(lsa_end,
           paste0(dir,'/results/tables/LSA_Termination_s.csv'))
 
 ###################################
-lsa_end <- dates_merge %>%
-  filter(Culture == 'Final LSA', RFZ == 'W') %>%
+lsa_end <- dates_merge_termination %>%
+  filter(Culture == 'Final LSA', RFZ == 'W', min_group == 0) %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
   arrange(mean) %>%
@@ -1116,8 +1256,8 @@ write_csv(lsa_end,
           paste0(dir,'/results/tables/LSA_Termination_w.csv'))
 
 ###################################
-lsa_end <- dates_merge %>%
-  filter(Culture == 'Final LSA', RFZ == 'Y') %>%
+lsa_end <- dates_merge_termination %>%
+  filter(Culture == 'Final LSA', RFZ == 'Y', min_group == 0) %>%
   distinct(Site, `Stratigraphic context`, .keep_all = TRUE) %>%
   filter(!is.na(`Stratigraphic context`)) %>%
   arrange(mean) %>%
@@ -1347,6 +1487,132 @@ ggarrange(
 dev.off()
 ```
 
+### Violin plots
+
+```{r}
+ZA_plot_vio <- 
+  ggplot(boot_comb %>%
+           mutate(Estimate = ifelse(Estimate < 0, 0, Estimate),
+                  Culture = ifelse(Culture == 'Final_LSA',
+                                   'Final LSA', Culture),
+                  Culture = factor(Culture,
+                                   levels = c('Robberg', 'Oakhurst',
+                                              'Wilton', 'Final LSA'))) %>%
+           filter(Region == 'ZA'),
+                  aes(x = Culture, y = Estimate)) +
+  geom_violin(position = dodge, scale = "width", width = 0.5) +
+  geom_boxplot(position = dodge, width = 0.05, alpha = 0.3) +
+  
+  labs(
+    x = "",
+    y = "Calibrated Years BP"
+  ) +
+    
+    facet_wrap(~Phase) +
+  
+  theme_minimal() +
+  
+  theme(
+    # Reduce the font size of the legend title
+    legend.title = element_text(size = 7), 
+    
+    # Reduce the font size of the legend labels
+    legend.text = element_text(size = 6),
+    
+    # Shrink the size of the keys (the symbols/boxes)
+    legend.key.size = unit(0.3, "cm"),
+    
+    
+    axis.title = element_text(size = 10),
+    axis.text = element_text(size = 8),
+    
+    # Set minor tick length relative to major ticks
+    axis.minor.ticks.length = rel(0.6),
+    # Style minor ticks separately from major ticks
+    axis.minor.ticks.x.bottom = element_line(color = "gray50")
+  ) 
+```
+
+```{r}
+dodge <- position_dodge(width = 0.7)
+rfz_plot_vio <- 
+  ggplot(boot_comb %>%
+           mutate(Estimate = ifelse(Estimate < 0, 0, Estimate),
+                  Culture = ifelse(Culture == 'Final_LSA',
+                                   'Final LSA', Culture),
+                  Culture = factor(Culture,
+                                   levels = c('Robberg', 'Oakhurst',
+                                              'Wilton', 'Final LSA')),
+                  Region = ifelse(
+                    Region == 'S', 'SRZ',
+                    ifelse(
+                      Region == 'W', 'WRZ',
+                      'YRZ'
+                    )
+                  )) %>%
+           filter(Region != 'ZA'),
+         aes(x = Culture, y = Estimate, 
+             fill = Region)) +
+  geom_violin(position = dodge, scale = "width", width = 0.5,
+              alpha = 0.5) +
+  geom_boxplot(position = dodge, width = 0.05, alpha = 0.3) +
+  
+  labs(
+    x = "Technocomplex",
+    y = "Calibrated Years BP"
+  ) +
+  
+  facet_wrap(~Phase) +
+  
+  scale_fill_viridis_d() +
+  
+  theme_minimal() +
+    
+    scale_y_continuous(
+      breaks = seq(35000, 0, by = -5000),
+      minor_breaks = seq(35000, 0, by = -2500)
+    ) +
+  
+  theme(
+    # Reduce the font size of the legend title
+    legend.title = element_text(size = 7), 
+    
+    # Reduce the font size of the legend labels
+    legend.text = element_text(size = 6),
+    
+    # Shrink the size of the keys (the symbols/boxes)
+    legend.key.size = unit(0.3, "cm"),
+    
+    
+    axis.title = element_text(size = 10),
+    axis.text = element_text(size = 8),
+    
+    # Set minor tick length relative to major ticks
+    axis.minor.ticks.length = rel(0.6),
+    # Style minor ticks separately from major ticks
+    axis.minor.ticks.x.bottom = element_line(color = "gray50")
+  ) 
+```
+
+```{r}
+png(paste0(dir, "/results/figures/Fig3_violin.png"), 
+    width = 1600, height = 2000, res = 300)
+
+ggarrange(
+  ZA_plot_vio,
+  rfz_plot_vio,
+  labels = c('A', 'B'),
+  vjust = 1.2, hjust = 0,
+  
+  ncol = 1,
+  
+  common.legend = TRUE,
+  legend = 'right'
+)
+
+dev.off()
+```
+
 ## Table Ranges
 
 ```{r}
@@ -1357,29 +1623,34 @@ df_table1 <-
     Phase = ifelse(!str_detect(Culture, 'LSA'),
                    str_split_i(Culture, '_', i = 2),
                    str_split_i(Culture, '_', i = 3)),
-    RFZ = ifelse(RFZ == "ZA", "", RFZ),
-    CI = paste0(
+    RFZ = ifelse(RFZ == "ZA", "All", RFZ),
+    Estimate = paste0(
+      round(median), " ",
       "[", round(lwr), ", ",
       ifelse(upr >= 35000, "Inf", round(upr)), "]"
-    ),
-    median = round(median)
+    )
   ) %>%
-  rename(Median = median) %>%
-  select(Industry, Phase, RFZ, Median, CI) %>%
+  #rename(Median = median) %>%
+  select(Industry, Phase, RFZ, Estimate) %>%
   arrange(Industry, Phase, RFZ) %>%
+    ungroup() %>%
+  pivot_wider(
+    names_from = 'RFZ', values_from = 'Estimate'
+  ) %>%
+  
   flextable() %>%
   merge_v(j = c("Industry", "Phase")) %>%
   valign(valign = "center", part = "body") %>%
   autofit() %>%
   
   hline(
-    i = c(seq(4, 28, 8)),
+    i = c(1, 3, 5),
     border = fp_border_default(color = "grey80", width = 0.5),
     part = "body"
   ) %>%
     
   hline(
-    i = c(seq(8, 28, 8)),
+    i = c(2, 4, 6),
     border = fp_border_default(color = "black", width = 0.5),
     part = "body"
   ) 
