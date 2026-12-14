@@ -137,6 +137,21 @@ rob_end <- T_extinction(ole_df %>%
 rob_end_boot <- T_origin(ole_df %>%
                                filter(Phase == 'End', Culture == 'Robberg') %>%
                                rename(c14 = calAgeBP, c14std = SD))
+
+
+rob_start_boot <- rob_start_boot %>%
+  mutate(
+    Phase = 'Origin',
+    Culture = 'Robberg',
+    Region = 'ZA'
+  )
+
+rob_end_boot <- rob_end_boot %>%
+  mutate(
+    Phase = 'Termination',
+    Culture = 'Robberg',
+    Region = 'ZA'
+  )
 ```
 
 ### Rainfall Zones
@@ -235,6 +250,52 @@ rob_end_y_boot <- T_origin(ole_df_y %>%
 ```
 
 ```{r}
+rob_start_s_boot <- rob_start_s_boot %>%
+  mutate(
+    Phase = 'Origin',
+    Culture = 'Robberg',
+    Region = 'S'
+  )
+
+rob_start_w_boot <- rob_start_w_boot %>%
+  mutate(
+    Phase = 'Origin',
+    Culture = 'Robberg',
+    Region = 'W'
+  )
+
+rob_start_y_boot <- rob_start_y_boot %>%
+  mutate(
+    Phase = 'Origin',
+    Culture = 'Robberg',
+    Region = 'Y'
+  )
+
+
+rob_end_s_boot <- rob_end_s_boot %>%
+  mutate(
+    Phase = 'Termination',
+    Culture = 'Robberg',
+    Region = 'S'
+  )
+
+rob_end_w_boot <- rob_end_w_boot %>%
+  mutate(
+    Phase = 'Termination',
+    Culture = 'Robberg',
+    Region = 'W'
+  )
+
+rob_end_y_boot <- rob_end_y_boot %>%
+  mutate(
+    Phase = 'Termination',
+    Culture = 'Robberg',
+    Region = 'Y'
+  )
+
+
+
+
 rob_rfz <- rbind(rob_start, rob_start_s, rob_start_y, rob_start_w,
                  rob_end, rob_end_s, rob_end_y, rob_end_w)
 ```
@@ -288,6 +349,24 @@ oak_end <- tmp |>
             lwr = quantile(Estimate, 0.025)) %>%
   mutate(Culture = paste0('Oakhurst', '_', 'Termination'),
          RFZ = 'ZA')
+
+
+oak_start_boot <- oak_start_boot %>%
+  mutate(
+    Phase = 'Origin',
+    Culture = 'Oakhurst',
+    Region = 'ZA'
+  )
+
+oak_end_boot <- oak_end_boot %>%
+  mutate(
+    Phase = 'Termination',
+    Culture = 'Oakhurst',
+    Region = 'ZA'
+  )
+
+write_csv(oakhurst_end, 
+          paste0(dir,'/results/tables/Oakhurst_Termination.csv'))
 ```
 
 ### Rainfall Zones
@@ -366,6 +445,9 @@ oak_end_s <- tmp |>
   mutate(Culture = paste0('Oakhurst', '_', 'Termination'),
          RFZ = 'S')
 
+write_csv(oakhurst_end, 
+          paste0(dir,'/results/tables/Oakhurst_Termination_s.csv'))
+
 ###################################
 oakhurst_end <- dates_merge %>%
   filter(Culture == 'Oakhurst', RFZ == 'W') %>%
@@ -391,6 +473,9 @@ oak_end_w <- tmp |>
             lwr = quantile(Estimate, 0.025)) %>%
   mutate(Culture = paste0('Oakhurst', '_', 'Termination'),
          RFZ = 'W')
+
+write_csv(oakhurst_end, 
+          paste0(dir,'/results/tables/Oakhurst_Termination_w.csv'))
 
 
 ###################################
@@ -418,9 +503,57 @@ oak_end_y <- tmp |>
             lwr = quantile(Estimate, 0.025)) %>%
   mutate(Culture = paste0('Oakhurst', '_', 'Termination'),
          RFZ = 'Y')
+
+write_csv(oakhurst_end, 
+          paste0(dir,'/results/tables/Oakhurst_Termination_y.csv'))
 ```
 
 ```{r}
+
+oak_start_s_boot <- oak_start_s_boot %>%
+  mutate(
+    Phase = 'Origin',
+    Culture = 'Oakhurst',
+    Region = 'S'
+  )
+
+oak_start_w_boot <- oak_start_w_boot %>%
+  mutate(
+    Phase = 'Origin',
+    Culture = 'Oakhurst',
+    Region = 'W'
+  )
+
+oak_start_y_boot <- oak_start_y_boot %>%
+  mutate(
+    Phase = 'Origin',
+    Culture = 'Oakhurst',
+    Region = 'Y'
+  )
+
+
+oak_end_s_boot <- oak_end_s_boot %>%
+  mutate(
+    Phase = 'Termination',
+    Culture = 'Oakhurst',
+    Region = 'S'
+  )
+
+oak_end_w_boot <- oak_end_w_boot %>%
+  mutate(
+    Phase = 'Termination',
+    Culture = 'Oakhurst',
+    Region = 'W'
+  )
+
+oak_end_y_boot <- oak_end_y_boot %>%
+  mutate(
+    Phase = 'Termination',
+    Culture = 'Oakhurst',
+    Region = 'Y'
+  )
+
+
 oak_rfz <- rbind(oak_start, oak_start_s, oak_start_y, oak_start_w,
                  oak_end, oak_end_s, oak_end_y, oak_end_w)
 ```
@@ -458,6 +591,9 @@ wil_start <- tmp |>
   mutate(Culture = paste0('Wilton', '_', 'Origin'),
          RFZ = 'ZA')
 
+write_csv(wilton_start, 
+          paste0(dir,'/results/tables/Wilton_Origin.csv'))
+
 ## ---------------------------------------------------------------------------
 ##  Termination
 ## ---------------------------------------------------------------------------
@@ -476,7 +612,8 @@ wilton_end <- dates_merge %>%
   mutate(sightings = 1) %>%
   arrange(c14)
 
-tmp <- T_extinction(wilton_end)
+write_csv(oakhurst_end, 
+          paste0(dir,'/results/tables/Oakhurst_Termination.csv'))tmp <- T_extinction(wilton_end)
 wil_end_boot <- tmp
 
 wil_end <- tmp |>
@@ -485,6 +622,25 @@ wil_end <- tmp |>
             lwr = quantile(Estimate, 0.025)) %>%
   mutate(Culture = paste0('Wilton', '_', 'Termination'),
          RFZ = 'ZA')
+
+
+
+wil_start_boot <- wil_start_boot %>%
+  mutate(
+    Phase = 'Origin',
+    Culture = 'Wilton',
+    Region = 'ZA'
+  )
+
+wil_end_boot <- wil_end_boot %>%
+  mutate(
+    Phase = 'Termination',
+    Culture = 'Wilton',
+    Region = 'ZA'
+  )
+
+write_csv(wilton_end, 
+          paste0(dir,'/results/tables/Wilton_Termination.csv'))
 ```
 
 ### Rainfall Zones
@@ -518,6 +674,9 @@ wil_start_s <- tmp |>
   mutate(Culture = paste0('Wilton', '_', 'Origin'),
          RFZ = 'S')
 
+write_csv(wilton_start, 
+          paste0(dir,'/results/tables/Wilton_Origin_s.csv'))
+
 
 ###########################
 wilton_start <- dates_merge %>%
@@ -545,6 +704,9 @@ wil_start_w <- tmp |>
   mutate(Culture = paste0('Wilton', '_', 'Origin'),
          RFZ = 'W')
 
+write_csv(wilton_start, 
+          paste0(dir,'/results/tables/Wilton_Origin_w.csv'))
+
 
 ###########################
 wilton_start <- dates_merge %>%
@@ -571,6 +733,9 @@ wil_start_y <- tmp |>
             lwr = quantile(Estimate, 0.025)) %>%
   mutate(Culture = paste0('Wilton', '_', 'Origin'),
          RFZ = 'Y')
+
+write_csv(wilton_start, 
+          paste0(dir,'/results/tables/Wilton_Origin_y.csv'))
 
 ## ---------------------------------------------------------------------------
 ##  Termination
@@ -600,6 +765,9 @@ wil_end_s <- tmp |>
   mutate(Culture = paste0('Wilton', '_', 'Termination'),
          RFZ = 'S')
 
+write_csv(wilton_end, 
+          paste0(dir,'/results/tables/Wilton_Termination_s.csv'))
+
 ###################################
 wilton_end <- dates_merge %>%
   filter(Culture == 'Wilton', RFZ == 'W') %>%
@@ -625,6 +793,9 @@ wil_end_w <- tmp |>
             lwr = quantile(Estimate, 0.025)) %>%
   mutate(Culture = paste0('Wilton', '_', 'Termination'),
          RFZ = 'W')
+
+write_csv(wilton_end, 
+          paste0(dir,'/results/tables/Wilton_Termination_w.csv'))
 
 
 ###################################
@@ -652,9 +823,57 @@ wil_end_y <- tmp |>
             lwr = quantile(Estimate, 0.025)) %>%
   mutate(Culture = paste0('Wilton', '_', 'Termination'),
          RFZ = 'Y')
+
+write_csv(wilton_end, 
+          paste0(dir,'/results/tables/Wilton_Termination_y.csv'))
 ```
 
 ```{r}
+wil_start_s_boot <- wil_start_s_boot %>%
+  mutate(
+    Phase = 'Origin',
+    Culture = 'Wilton',
+    Region = 'S'
+  )
+
+wil_start_w_boot <- wil_start_w_boot %>%
+  mutate(
+    Phase = 'Origin',
+    Culture = 'Wilton',
+    Region = 'W'
+  )
+
+wil_start_y_boot <- wil_start_y_boot %>%
+  mutate(
+    Phase = 'Origin',
+    Culture = 'Wilton',
+    Region = 'Y'
+  )
+
+
+wil_end_s_boot <- wil_end_s_boot %>%
+  mutate(
+    Phase = 'Termination',
+    Culture = 'Wilton',
+    Region = 'S'
+  )
+
+wil_end_w_boot <- wil_end_w_boot %>%
+  mutate(
+    Phase = 'Termination',
+    Culture = 'Wilton',
+    Region = 'W'
+  )
+
+wil_end_y_boot <- wil_end_y_boot %>%
+  mutate(
+    Phase = 'Termination',
+    Culture = 'Wilton',
+    Region = 'Y'
+  )
+
+
+
 wil_rfz <- rbind(wil_start, wil_start_s, wil_start_y, wil_start_w,
                  wil_end, wil_end_s, wil_end_y, wil_end_w)
 ```
@@ -692,6 +911,9 @@ final_lsa_start <- tmp |>
   mutate(Culture = paste0('Final_LSA', '_', 'Origin'),
          RFZ = 'ZA')
 
+write_csv(lsa_start, 
+          paste0(dir,'/results/tables/LSA_Origin.csv'))
+
 ## ---------------------------------------------------------------------------
 ##  Termination
 ## ---------------------------------------------------------------------------
@@ -719,6 +941,24 @@ final_lsa_end <- tmp |>
             lwr = quantile(Estimate, 0.025)) %>%
   mutate(Culture = paste0('Final_LSA', '_', 'Termination'),
          RFZ = 'ZA')
+
+
+lsa_start_boot <- lsa_start_boot %>%
+  mutate(
+    Phase = 'Origin',
+    Culture = 'Final_LSA',
+    Region = 'ZA'
+  )
+
+lsa_end_boot <- lsa_end_boot %>%
+  mutate(
+    Phase = 'Termination',
+    Culture = 'Final_LSA',
+    Region = 'ZA'
+  )
+
+write_csv(lsa_end, 
+          paste0(dir,'/results/tables/LSA_Termination.csv'))
 ```
 
 ### Rainfall Zones
@@ -752,6 +992,9 @@ final_lsa_start_s <- tmp |>
   mutate(Culture = paste0('Final_LSA', '_', 'Origin'),
          RFZ = 'S')
 
+write_csv(lsa_start, 
+          paste0(dir,'/results/tables/LSA_Origin_s.csv'))
+
 
 ###########################
 lsa_start <- dates_merge %>%
@@ -779,6 +1022,9 @@ final_lsa_start_w <- tmp |>
   mutate(Culture = paste0('Final_LSA', '_', 'Origin'),
          RFZ = 'W')
 
+write_csv(lsa_start, 
+          paste0(dir,'/results/tables/LSA_Origin_w.csv'))
+
 
 ###########################
 lsa_start <- dates_merge %>%
@@ -805,6 +1051,9 @@ final_lsa_start_y <- tmp |>
             lwr = quantile(Estimate, 0.025)) %>%
   mutate(Culture = paste0('Final_LSA', '_', 'Origin'),
          RFZ = 'Y')
+
+write_csv(lsa_start, 
+          paste0(dir,'/results/tables/LSA_Origin_y.csv'))
 
 ## ---------------------------------------------------------------------------
 ##  Termination
@@ -834,6 +1083,9 @@ final_lsa_end_s <- tmp |>
   mutate(Culture = paste0('Final_LSA', '_', 'Termination'),
          RFZ = 'S')
 
+write_csv(lsa_end, 
+          paste0(dir,'/results/tables/LSA_Termination_s.csv'))
+
 ###################################
 lsa_end <- dates_merge %>%
   filter(Culture == 'Final LSA', RFZ == 'W') %>%
@@ -860,6 +1112,8 @@ final_lsa_end_w <- tmp |>
   mutate(Culture = paste0('Final_LSA', '_', 'Termination'),
          RFZ = 'W')
 
+write_csv(lsa_end, 
+          paste0(dir,'/results/tables/LSA_Termination_w.csv'))
 
 ###################################
 lsa_end <- dates_merge %>%
@@ -886,13 +1140,85 @@ final_lsa_end_y <- tmp |>
             lwr = quantile(Estimate, 0.025)) %>%
   mutate(Culture = paste0('Final_LSA', '_', 'Termination'),
          RFZ = 'Y')
+
+write_csv(lsa_end, 
+          paste0(dir,'/results/tables/LSA_Termination_y.csv'))
 ```
 
 ```{r}
+lsa_start_s_boot <- lsa_start_s_boot %>%
+  mutate(
+    Phase = 'Origin',
+    Culture = 'Final_LSA',
+    Region = 'S'
+  )
+
+lsa_start_w_boot <- lsa_start_w_boot %>%
+  mutate(
+    Phase = 'Origin',
+    Culture = 'Final_LSA',
+    Region = 'W'
+  )
+
+lsa_start_y_boot <- lsa_start_y_boot %>%
+  mutate(
+    Phase = 'Origin',
+    Culture = 'Final_LSA',
+    Region = 'Y'
+  )
+
+
+lsa_end_s_boot <- lsa_end_s_boot %>%
+  mutate(
+    Phase = 'Termination',
+    Culture = 'Final_LSA',
+    Region = 'S'
+  )
+
+lsa_end_w_boot <- lsa_end_w_boot %>%
+  mutate(
+    Phase = 'Termination',
+    Culture = 'Final_LSA',
+    Region = 'W'
+  )
+
+lsa_end_y_boot <- lsa_end_y_boot %>%
+  mutate(
+    Phase = 'Termination',
+    Culture = 'Final_LSA',
+    Region = 'Y'
+  )
+
+
+
+
 lsa_rfz <- rbind(final_lsa_start, final_lsa_start_s, final_lsa_start_w,
                  final_lsa_start_y,
                  final_lsa_end, final_lsa_end_s, final_lsa_end_w,
                  final_lsa_end_y)
+```
+
+```{r}
+boot_comb <-
+  rbind(lsa_end_boot, lsa_end_s_boot, lsa_end_w_boot, lsa_end_y_boot,
+        lsa_start_boot, lsa_start_s_boot, lsa_start_w_boot,
+        lsa_start_y_boot,
+        
+        wil_end_boot, wil_end_s_boot, wil_end_w_boot, wil_end_y_boot,
+        wil_start_boot, wil_start_s_boot, wil_start_w_boot,
+        wil_start_y_boot,
+        
+        oak_end_boot, oak_end_s_boot, oak_end_w_boot, oak_end_y_boot,
+        oak_start_boot, oak_start_s_boot, oak_start_w_boot,
+        oak_start_y_boot,
+        
+        rob_end_boot, rob_end_s_boot, rob_end_w_boot, rob_end_y_boot,
+        rob_start_boot, rob_start_s_boot, rob_start_w_boot,
+        rob_start_y_boot
+        )
+
+write_csv(boot_comb, 
+          paste0(dir, '/results/tables/boundaries_boot.csv'))
 ```
 
 ## Plot Ranges
