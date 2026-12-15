@@ -158,6 +158,8 @@ dates_merge_origin <- dates_merge[0,] %>%
     max_group = NA
   )
 
+
+
 c <- 0
 row_tmp <- 0
 
@@ -968,6 +970,8 @@ write_csv(wilton_end,
           paste0(dir,'/results/tables/Wilton_Termination_y.csv'))
 ```
 
+\
+
 ```{r}
 wil_start_s_boot <- wil_start_s_boot %>%
   mutate(
@@ -1553,7 +1557,7 @@ rfz_plot_vio <-
            filter(Region != 'ZA'),
          aes(x = Culture, y = Estimate, 
              fill = Region)) +
-  geom_violin(position = dodge, scale = "width", width = 0.5,
+  geom_violin(position = dodge, scale = "width", width = 0.7,
               alpha = 0.5) +
   geom_boxplot(position = dodge, width = 0.05, alpha = 0.3) +
   
@@ -1666,8 +1670,34 @@ save_as_docx(
 # Supplemental Calculations
 
 ```{r}
+boot_comb %>%
+  filter((Phase == 'Origin' & Culture == 'Wilton') |
+         (Phase == 'Termination' & Culture == 'Robberg'),
+         Region == 'S') %>%
+  ungroup() %>%
+  group_by(Culture) %>%
+  mutate(
+    rowid = row_number()
+  ) %>%
+  select(Culture, Estimate, rowid) %>%
+  pivot_wider(
+    id_cols = rowid,
+    names_from = Culture,
+    values_from = Estimate
+  ) %>%
+  slice_sample(
+    n = 1000000,
+    replace = TRUE
+  ) %>%
+  summarize(
+    `P(Robberg > Wilton)` = mean(Robberg - Wilton > 0)
+  )
+```
+
+```{r}
 df_combined <- rbind(rob_rfz, oak_rfz, wil_rfz, lsa_rfz) %>%
   pivot_wider(names_from = c('Culture', 'RFZ'), values_from = c('upr', 'lwr', 'median'))
+
 # compute the distance between wilton origin and robberg termination for WRZ
 dist_df_w <-  tibble(
   wil_lower = df_combined$lwr_Wilton_Origin_W,
